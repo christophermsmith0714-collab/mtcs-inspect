@@ -49,11 +49,15 @@ const apiLimiter = rateLimit({
 app.use("/api/", apiLimiter);
 
 // ── Body parsing ──────────────────────────────────────────────────────────────
-// Default 1MB for all routes
-app.use(express.json({
+// Photo-bearing endpoints parse authenticated requests with their own larger limit.
+const defaultJson = express.json({
   limit: "1mb",
   verify: (req: any, _res, buf) => { req.rawBody = buf; },
-}));
+});
+app.use((req, res, next) => {
+  if (req.method === "POST" && /^\/api\/(?:generate-pdf|inspections\/\d+\/answers)\/?$/.test(req.path)) return next();
+  defaultJson(req, res, next);
+});
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
 // ── Request logger ────────────────────────────────────────────────────────────

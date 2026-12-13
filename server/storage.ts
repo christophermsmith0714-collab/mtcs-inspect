@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import path from "path";
 import fs from "fs";
@@ -59,12 +59,14 @@ sqlite.exec(`
     section TEXT NOT NULL,
     question_text TEXT NOT NULL,
     recommend_response TEXT DEFAULT '',
+    finding_answer TEXT,
     "order" INTEGER NOT NULL DEFAULT 0,
     required INTEGER NOT NULL DEFAULT 1
   );
 
   CREATE TABLE IF NOT EXISTS inspections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_key TEXT,
     user_id INTEGER NOT NULL,
     template_id INTEGER NOT NULL,
     facility_name TEXT NOT NULL,
@@ -97,6 +99,12 @@ sqlite.exec(`
 `);
 
 // Safe migrations — add columns if missing
+const hasColumn = (table: string, column: string) =>
+  (sqlite.pragma(`table_info(${table})`) as { name: string }[]).some(row => row.name === column);
+if (!hasColumn("inspection_questions", "finding_answer")) sqlite.exec("ALTER TABLE inspection_questions ADD COLUMN finding_answer TEXT");
+if (!hasColumn("inspections", "client_key")) sqlite.exec("ALTER TABLE inspections ADD COLUMN client_key TEXT");
+sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS inspections_by_client_key ON inspections(user_id, client_key)");
+sqlite.exec("CREATE INDEX IF NOT EXISTS answers_by_inspection_question ON inspection_answers(inspection_id, question_id)");
 try {
   sqlite.exec(`ALTER TABLE users ADD COLUMN assigned_templates TEXT NOT NULL DEFAULT '[]'`);
 } catch (_) { /* already exists */ }
@@ -145,6 +153,7 @@ export interface IStorage {
   getInspections(userId: number): Inspection[];
   getAllInspections(): Inspection[];
   getInspection(id: number): Inspection | undefined;
+  getByClientKey(userId: number, clientKey: string): Inspection | undefined;
   createInspection(data: InsertInspection): Inspection;
   updateInspection(id: number, data: Partial<InsertInspection>): Inspection | undefined;
   deleteInspection(id: number): void;
@@ -286,6 +295,11 @@ export class SQLiteStorage implements IStorage {
     return db.select().from(inspections).where(eq(inspections.id, id)).get();
   }
 
+  getByClientKey(userId: number, clientKey: string): Inspection | undefined {
+    return db.select().from(inspections)
+      .where(and(eq(inspections.userId, userId), eq(inspections.clientKey, clientKey))).get();
+  }
+
   createInspection(data: InsertInspection): Inspection {
     return db.insert(inspections).values(data).returning().get();
   }
@@ -306,9 +320,8 @@ export class SQLiteStorage implements IStorage {
 
   upsertAnswer(data: InsertAnswer): InspectionAnswer {
     const existing = db.select().from(inspectionAnswers)
-      .where(eq(inspectionAnswers.inspectionId, data.inspectionId!))
-      .all()
-      .find(a => a.questionId === data.questionId);
+      .where(and(eq(inspectionAnswers.inspectionId, data.inspectionId), eq(inspectionAnswers.questionId, data.questionId)))
+      .get();
 
     if (existing) {
       return db.update(inspectionAnswers).set(data)
@@ -323,26 +336,6 @@ export class SQLiteStorage implements IStorage {
 }
 
 export const storage = new SQLiteStorage();
-
-// ── Re-seed SPCC questions (replaces old questions with CFR-based checklist) ──
-function reseedSPCC() {
-  const templates = storage.getTemplates();
-  const spccTemplate = templates.find(t => t.type === "spcc");
-  if (!spccTemplate) return; // will be created during full seed
-
-  // Check if already on new question set (>17 questions means updated)
-  const existing = storage.getQuestionsByTemplate(spccTemplate.id);
-  if (existing.length > 17) return; // already updated
-
-  // Wipe old SPCC questions and replace with CFR-based set
-  db.delete(inspectionQuestions).where(eq(inspectionQuestions.templateId, spccTemplate.id)).run();
-
-  const newQuestions = getSPCCQuestions(spccTemplate.id);
-  for (const q of newQuestions) {
-    db.insert(inspectionQuestions).values({ ...q, required: true }).run();
-  }
-  console.log(`[seed] Replaced SPCC questions with ${newQuestions.length} CFR-based questions`);
-}
 
 function getSPCCQuestions(templateId: number) {
   return [
@@ -432,13 +425,10 @@ function getSPCCQuestions(templateId: number) {
 }
 
 // ── Seed default templates and admin account ─────────────────────────────────
-async function seedDatabase() {
+function seedDatabase() {
   const existing = storage.getTemplates();
-  if (existing.length > 0) {
-    // DB already seeded — but check if SPCC questions need updating
-    reseedSPCC();
-    return;
-  }
+  // Never infer that a short checklist can be discarded. Historical answers reference its IDs.
+  if (existing.length > 0) return;
 
   // SPCC Template
   const spcc = db.insert(inspectionTemplates).values({
@@ -483,11 +473,19 @@ async function seedDatabase() {
     db.insert(inspectionQuestions).values({ ...q, required: true }).run();
   }
 
-  // Seed admin account — password is hashed, never plaintext
+}
+
+async function seedAdmin() {
+  if (storage.getAllUsers().length) return;
+  const password = process.env.ADMIN_INITIAL_PASSWORD;
+  if (!password?.trim()) {
+    console.warn("No accounts yet. Set ADMIN_INITIAL_PASSWORD and restart to initialize admin@mtcs.com.");
+    return;
+  }
   await storage.createUser({
     name: "Chris Smith",
     email: "admin@mtcs.com",
-    password: process.env.ADMIN_INITIAL_PASSWORD || "mtcs-admin-2026!",
+    password,
     company: "Midwest Training and Consulting Services",
     role: "admin",
     subscriptionStatus: "active",
@@ -524,4 +522,7 @@ export function ensureRecordTemplates() {
   })();
 }
 
-seedDatabase().then(() => { ensureTankTemplate(); ensureRecordTemplates(); }).catch(console.error);
+sqlite.transaction(seedDatabase)();
+ensureTankTemplate();
+ensureRecordTemplates();
+seedAdmin().catch(console.error);

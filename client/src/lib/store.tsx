@@ -1,6 +1,8 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { apiRequest, setAuthToken, saveUserToSession, loadUserFromSession } from "./queryClient";
-import { setTemplateCache, type Answer, type Template } from "./data";
+import { createContext, useContext, useState, useEffect, useMemo, useReducer, type ReactNode } from "react";
+import { apiRequest, queryClient, getAuthToken, setAuthToken, saveUserToSession, loadUserFromSession } from "./queryClient";
+import { type Answer, type Question, type Template } from "./data";
+import { FieldWorkspace } from "./offline";
+import type { NewDraft } from "./offline-sync";
 import type { OperationalRecord } from "@shared/operational-records";
 
 export type User = {
@@ -25,6 +27,7 @@ export type Inspection = {
   generalComments: string;
   inspectionName?: string;
   recordData?: OperationalRecord | null;
+  clientKey?: string | null;
   completedAt?: string | null;
   createdAt: string;
   answers: Answer[];
@@ -35,8 +38,18 @@ type StoreType = {
   currentUser: User | null;
   authReady: boolean;         // true once we've attempted to restore session
   inspectionsReady: boolean;
-  login: (email: string, password: string) => Promise<User | null>;
+  login: (email: string, password: string, trustedDevice?: boolean) => Promise<User | null>;
   logout: () => Promise<void>;
+
+  offline: boolean;
+  pendingCount: number;
+  syncing: boolean;
+  syncError: string | null;
+  syncNow: () => Promise<void>;
+  isPending: (id: number) => boolean;
+  resolveInspectionId: (id: number) => number;
+  saveInspection: (draft: NewDraft) => Promise<Inspection>;
+  questionsByTemplate: Record<number, Question[]>;
 
   // Templates (from DB)
   templates: Template[];
@@ -57,178 +70,161 @@ type StoreType = {
   getInspection: (id: number) => Inspection | undefined;
 };
 
+
 const Store = createContext<StoreType>(null!);
+const rememberedProfile = "mtcs_trusted_profile";
+const signedOut = "mtcs_signed_out";
+const maxAge = 8 * 60 * 60 * 1000;
+
+function safeUser(raw: User): User {
+  // Explicit allowlist, including when recovering old sessionStorage data.
+  const { id, email, role, company, name, subscriptionStatus, assignedTemplates } = raw;
+  return { id, email, role, company, name, subscriptionStatus,
+    assignedTemplates: typeof assignedTemplates === "string" ? JSON.parse(assignedTemplates || "[]") : assignedTemplates ?? [] };
+}
+
+function readProfile(): User | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(rememberedProfile) || "null");
+    if (value?.user && value.expires > Date.now()) return safeUser(value.user);
+    localStorage.removeItem(rememberedProfile);
+  } catch { /* Private browsing can disable localStorage. */ }
+  return null;
+}
+
+function resetSession() {
+  setAuthToken(null);
+  saveUserToSession(null);
+  queryClient.clear();
+}
+
+const missing = async (): Promise<never> => { throw new Error("Sign in to continue."); };
+const noop = async () => {};
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  // Restore user from sessionStorage immediately — no flicker to login page
-  const [currentUser, setCurrentUser] = useState<User | null>(() => loadUserFromSession());
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [templates, setTemplates] = useState<Template[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [inspections, setInspections] = useState<Inspection[]>([]);
-  const [inspectionsReady, setInspectionsReady] = useState(false);
+  const [, changed] = useReducer(n => n + 1, 0);
+  const workspace = useMemo(() => currentUser ? new FieldWorkspace(currentUser, changed) : null, [currentUser]);
 
-  // On mount: verify the stored token is still valid with the server
   useEffect(() => {
-    const storedUser = loadUserFromSession();
-    if (!storedUser) {
-      setAuthReady(true);
-      return;
-    }
-    // Ping /api/auth/me to confirm token still valid (8-hour expiry)
-    apiRequest("GET", "/api/auth/me")
-      .then(async res => {
-        if (res.ok) {
-          const user = await res.json();
-          // Normalize assignedTemplates
-          const normalized = {
-            ...user,
-            assignedTemplates: typeof user.assignedTemplates === "string"
-              ? JSON.parse(user.assignedTemplates || "[]")
-              : (user.assignedTemplates ?? []),
-          };
-          setCurrentUser(normalized);
-          saveUserToSession(normalized);
+    let active = true;
+    async function restore() {
+      const prior = loadUserFromSession();
+      if (!prior || !getAuthToken()) {
+        // A trusted device can reopen the app without coverage. This is an
+        // offline-only profile, never a substitute for a server session.
+        if (!navigator.onLine) setCurrentUser(readProfile());
+        return;
+      }
+      try {
+        const response = await apiRequest("GET", "/api/auth/me", undefined, 7000);
+        if (!active) return;
+        if (response.ok) {
+          const user = safeUser(await response.json());
+          saveUserToSession(user);
+          setCurrentUser(user);
         } else {
-          // Token expired — clear everything
-          setAuthToken(null);
-          saveUserToSession(null);
-          setCurrentUser(null);
+          resetSession();
+          try { localStorage.removeItem(rememberedProfile); } catch {}
         }
-      })
-      .catch(() => {
-        // Network error — keep user logged in optimistically, will fail on next API call
-      })
-      .finally(() => setAuthReady(true));
+      } catch {
+        if (active) setCurrentUser(safeUser(prior));
+      }
+    }
+    void restore().finally(() => { if (active) setAuthReady(true); });
+    return () => { active = false; };
   }, []);
 
-  // Load users from DB (admin only)
-  const loadUsers = async () => {
-    try {
-      const res = await apiRequest("GET", "/api/users");
-      if (!res.ok) return;
-      const data: any[] = await res.json();
-      const parsed = data.map((u: any) => ({
-        ...u,
-        assignedTemplates: typeof u.assignedTemplates === "string"
-          ? JSON.parse(u.assignedTemplates || "[]")
-          : (u.assignedTemplates ?? []),
-      }));
-      setUsers(parsed);
-    } catch (e) {
-      console.error("Failed to load users:", e);
-    }
-  };
-
-  // Load templates from DB and populate the cache used by data.ts
-  const loadTemplates = async () => {
-    try {
-      const res = await apiRequest("GET", "/api/templates");
-      if (!res.ok) return;
-      const data: Template[] = await res.json();
-      setTemplates(data);
-      setTemplateCache(data);
-    } catch (e) {
-      console.error("Failed to load templates:", e);
-    }
-  };
-
-  const login = async (email: string, password: string): Promise<User | null> => {
+  async function login(email: string, password: string, trustedDevice = false) {
     const res = await apiRequest("POST", "/api/auth/login", { email, password });
     if (!res.ok) {
       const err = await res.json();
       throw new Error(err.error || "Invalid credentials");
     }
-    const { user, token } = await res.json();
-    const normalized = {
-      ...user,
-      assignedTemplates: typeof user.assignedTemplates === "string"
-        ? JSON.parse(user.assignedTemplates || "[]")
-        : (user.assignedTemplates ?? []),
-    };
-    setAuthToken(token);
-    saveUserToSession(normalized);
-    setCurrentUser(normalized);
-    return normalized;
-  };
-
-  const logout = async () => {
-    try { await apiRequest("POST", "/api/auth/logout"); } catch {}
-    setAuthToken(null);
-    saveUserToSession(null);
-    setCurrentUser(null);
-    setInspections([]);
-    setInspectionsReady(false);
-    setTemplates([]);
-    setTemplateCache([]);
-  };
-
-  // Load inspections from DB — single batch endpoint, no N+1
-  const loadInspections = async () => {
-    if (!currentUser) return;
+    const result = await res.json();
+    const user = safeUser(result.user);
+    setAuthToken(result.token);
+    saveUserToSession(user);
     try {
-      const res = await apiRequest("GET", "/api/inspections?includeAnswers=true");
+      localStorage.removeItem(rememberedProfile);
+      if (trustedDevice) localStorage.setItem(rememberedProfile, JSON.stringify({user, expires: Date.now() + maxAge}));
+    } catch { /* Session-only sign-in remains available. */ }
+    setCurrentUser(user);
+    return user;
+  }
+
+  async function logout() {
+    if (workspace?.pendingCount && !window.confirm(
+      "Some inspections haven't uploaded yet. They will remain on this device until you sign back in to this account and sync. Sign out?"
+    )) return;
+    if (getAuthToken() && navigator.onLine) {
+      // Capture this tab's bearer token before clearing it locally.
+      void apiRequest("POST", "/api/auth/logout", undefined, 5000).catch(() => {});
+    }
+    try {
+      localStorage.removeItem(rememberedProfile);
+      localStorage.setItem(signedOut, JSON.stringify({id: currentUser?.id, time: Date.now()}));
+    } catch {}
+    const stopped = workspace?.signOut();
+    resetSession();
+    setCurrentUser(null);
+    setUsers([]);
+    await stopped;
+  }
+
+  const loadUsers = async () => {
+    if (!currentUser || currentUser.role !== "admin" || !getAuthToken()) return;
+    const token = getAuthToken();
+    try {
+      const res = await apiRequest("GET", "/api/users");
       if (!res.ok) return;
-      const data: any[] = await res.json();
-      const withAnswers = data.map(insp => ({
-        ...insp,
-        answers: Array.isArray(insp.answers) ? insp.answers : [],
-        assignedTemplates: typeof insp.assignedTemplates === "string"
-          ? JSON.parse(insp.assignedTemplates || "[]")
-          : (insp.assignedTemplates ?? []),
-      }));
-      setInspections(withAnswers);
-    } catch (e) {
-      console.error("Failed to load inspections:", e);
-    } finally {
-      setInspectionsReady(true);
-    }
+      const list: User[] = await res.json();
+      if (token === getAuthToken()) setUsers(list.map(safeUser));
+    } catch { /* Client administration is online-only. */ }
   };
 
-  // Load all data whenever currentUser changes
   useEffect(() => {
-    if (currentUser) {
-      loadTemplates();
-      loadInspections();
-      if (currentUser.role === "admin") loadUsers();
+    if (!workspace) return;
+    void workspace.start();
+    void loadUsers();
+    function endOtherSession(event: StorageEvent) {
+      if (event.key !== signedOut || !event.newValue) return;
+      if (JSON.parse(event.newValue).id !== currentUser?.id) return;
+      resetSession();
+      setUsers([]);
+      setCurrentUser(null);
     }
-  }, [currentUser?.id]);
-
-  const addInspection = async (data: Omit<Inspection, "id" | "createdAt" | "answers">): Promise<Inspection> => {
-    const res = await apiRequest("POST", "/api/inspections", data);
-    if (!res.ok) throw new Error("Failed to create inspection");
-    const insp = await res.json();
-    const withAnswers = { ...insp, answers: [] };
-    setInspections(prev => [...prev, withAnswers]);
-    return withAnswers;
-  };
-
-  const updateInspection = async (id: number, data: Partial<Inspection>) => {
-    const res = await apiRequest("PATCH", `/api/inspections/${id}`, data);
-    if (!res.ok) throw new Error("Failed to update inspection");
-    const updated = await res.json();
-    setInspections(prev => prev.map(i => i.id === id ? { ...i, ...updated } : i));
-  };
-
-  const saveAnswers = async (inspectionId: number, answers: Answer[]) => {
-    const res = await apiRequest("POST", `/api/inspections/${inspectionId}/answers`, { answers });
-    if (!res.ok) throw new Error("Failed to save answers");
-    setInspections(prev => prev.map(i => i.id === inspectionId ? { ...i, answers } : i));
-  };
-
-  const deleteInspection = async (id: number) => {
-    await apiRequest("DELETE", `/api/inspections/${id}`);
-    setInspections(prev => prev.filter(i => i.id !== id));
-  };
-
-  const getInspection = (id: number) => inspections.find(i => i.id === id);
+    window.addEventListener("storage", endOtherSession);
+    return () => {
+      workspace.stop();
+      window.removeEventListener("storage", endOtherSession);
+    };
+  }, [workspace]);
 
   return (
     <Store.Provider value={{
-      currentUser, authReady, inspectionsReady, login, logout,
-      templates, loadTemplates,
+      currentUser, authReady, inspectionsReady: workspace?.ready ?? false, login, logout,
       users, setUsers, loadUsers,
-      inspections, loadInspections, addInspection, updateInspection, saveAnswers, deleteInspection, getInspection,
+      offline: workspace?.offline ?? !navigator.onLine,
+      syncing: workspace?.syncing ?? false,
+      pendingCount: workspace?.pendingCount ?? 0,
+      syncError: workspace?.syncError ?? null,
+      questionsByTemplate: workspace?.questionsByTemplate ?? {},
+      templates: workspace?.templates ?? [],
+      inspections: workspace?.inspections ?? [],
+      loadTemplates: workspace?.loadTemplates ?? noop,
+      loadInspections: workspace?.loadInspections ?? noop,
+      syncNow: workspace?.syncNow ?? missing,
+      getInspection: workspace?.getInspection ?? (() => undefined),
+      isPending: workspace?.isPending ?? (() => false),
+      resolveInspectionId: workspace?.resolveInspectionId ?? (id => id),
+      saveInspection: workspace?.saveInspection ?? missing,
+      addInspection: workspace?.addInspection ?? missing,
+      updateInspection: workspace?.updateInspection ?? missing,
+      saveAnswers: workspace?.saveAnswers ?? missing,
+      deleteInspection: workspace?.deleteInspection ?? missing,
     }}>
       {children}
     </Store.Provider>

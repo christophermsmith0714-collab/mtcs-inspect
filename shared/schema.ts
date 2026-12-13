@@ -3,6 +3,7 @@ import { createInsertSchema } from "drizzle-zod";
 // Use zod/v4 — drizzle-zod@0.8.x uses zod v4 internally, so extend() requires v4 schemas
 import { z } from "zod/v4";
 import { operationalRecordSchema, type OperationalRecord } from "./operational-records";
+import { findingAnswers } from "./findings";
 
 // Users (clients)
 export const users = sqliteTable("users", {
@@ -48,6 +49,7 @@ export const inspectionQuestions = sqliteTable("inspection_questions", {
   section: text("section").notNull(),
   questionText: text("question_text").notNull(),
   recommendResponse: text("recommend_response").default(""),
+  findingAnswer: text("finding_answer", { enum: findingAnswers }),
   order: integer("order").notNull().default(0),
   required: integer("required", { mode: "boolean" }).notNull().default(true),
 });
@@ -59,6 +61,7 @@ export type InspectionQuestion = typeof inspectionQuestions.$inferSelect;
 // Inspection records
 export const inspections = sqliteTable("inspections", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  clientKey: text("client_key"),
   userId: integer("user_id").notNull(),
   templateId: integer("template_id").notNull(),
   facilityName: text("facility_name").notNull(),
@@ -77,6 +80,7 @@ export const insertInspectionSchema = createInsertSchema(inspections)
   .omit({ id: true })
   .extend({
     facilityName: z.string().min(1, "Facility name is required").max(200),
+    clientKey: z.string().trim().min(1).max(160).nullish(),
     facilityAddress: z.string().max(500).optional().nullable(),
     inspectorName: z.string().min(1, "Inspector name is required").max(100),
     inspectionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),

@@ -76,12 +76,12 @@ function AppRoutes() {
       <Route path="/inspection/new/:templateId" component={NewInspectionRoute} />
       <Route path="/inspection/:id/edit" component={EditInspectionRoute} />
       <Route path="/inspection/:id" component={InspectionDetailRoute} />
-      <Route path="/admin" component={() => <AdminPage />} />
-      <Route path="/checklists" component={() => <ChecklistsPage />} />
-      <Route path="/settings" component={() => <SettingsPage />} />
-      <Route path="/stormwater" component={() => <StormwaterFormPage />} />
+      <Route path="/admin" component={AdminPage} />
+      <Route path="/checklists" component={ChecklistsPage} />
+      <Route path="/settings" component={SettingsPage} />
+      <Route path="/stormwater" component={StormwaterFormPage} />
       <Route path="/checklists/:id" component={ChecklistRoute} />
-      <Route component={() => <DashboardPage />} />
+      <Route component={DashboardPage} />
     </Switch>
   );
 }

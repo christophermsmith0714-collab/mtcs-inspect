@@ -2,11 +2,15 @@
 
 The **Tank Inspection - Integrity Report Companion** template contains 32 YES/NO inspection points selected by MTCS, with independently rewritten prompts and section names. It uses the existing inspection name, facility, inspector, date, comments and photo fields.
 
-Select it under **Dashboard > Start New Inspection**. Admins can edit questions under **Checklists** and assign the template to clients through existing client template assignments.
+Select it under **New inspection**. Admins can edit questions under **Checklists** and assign the template to clients through existing client template assignments.
 
-The PDF uses a distinct MTCS design: a blue brand rule, left-aligned title, numbered section bands, fine row separators and a single RESULT column with labeled YES/NO badges. Headings use the integrity report's blue (#548DD4). Green and red badges also include text so the response remains clear in grayscale. The default checklist occupies two pages; edited questions wrap and sections paginate with repeated headings.
+The PDF uses the MTCS blue (#548DD4), numbered section bands and a RESULT column with labeled YES/NO badges. The summary counts answered items, findings, open actions, omissions and photos. Each finding has an amber result and a text marker for grayscale printing. The default checklist with all YES answers occupies two pages. Findings and photos can add pages.
 
-PDFs include only answered questions. Unanswered questions, their supporting notes/photos, and sections with no answered questions are omitted. Question numbers remain tied to the saved checklist. Tank exports with incomplete answers are still marked DRAFT; a checklist is complete when every question has a YES or NO answer. Comments and photos are optional. There are no additional tank-detail forms or corrective-action fields.
+Use **Review report** to check findings and omissions. Only questions answered YES or NO appear in the PDF. Notes and photos associated with unanswered items stay in the draft. Completion requires a YES or NO for every tank question. Select **Complete inspection** to finish. Downloading or emailing a PDF preserves the inspection status. Drafts are marked in the PDF, filename, email subject and body.
+
+## Finding rules
+
+In **Checklists**, each question can flag YES, flag NO or collect information only. The default is NO. The existing monthly stormwater questions about damage and pollutant evidence and the SPCC question about dry or dead vegetation default to YES when their wording matches the stock template. Check custom wording and imported questions individually. The recommendation belongs to the question and can be edited by an administrator.
 
 ## Data and deployment
 
@@ -14,7 +18,7 @@ Startup creates the tank template in a transaction if no tank template exists. F
 
 All checklist screens and PDFs now share the approved MTCS blue style, including SPCC, monthly stormwater, custom templates and the comprehensive annual stormwater evaluation. The checklist builder and saved inspection view use the same numbered section headers and response badges. Form routes retain their identity during saves and wait for inspections to load before restoring edit screens. Save failures propagate to the UI.
 
-`server/mtcs-pdf.ts` owns the shared page layout, wrapping, section headers, result badges and numbered footer. `server/checklist-pdf.ts` renders tank and monthly/custom checklists using YES/NO-only export selection. Monthly/custom reports retain corrective-action recommendations; notes and photos for included questions appear in the supporting appendix. Tank completion rules are unchanged. The annual stormwater renderer includes answered discharge, control and industrial-area questions (including explicit N/A responses), entered weather/notes, and the certification statement with a blank signature line. Factual discharge and inspected responses use neutral blue badges; these are not compliance ratings. Omission affects the PDF only, not saved questions or answers.
+`server/mtcs-pdf.ts` owns page layout, wrapping, section headers, result badges and footers. `server/checklist-pdf.ts` groups findings with their own recommendations, notes, photos and any recorded closeout. Other supporting evidence follows the checklist. The annual stormwater evaluation separately includes answered discharge, control and industrial-area questions, explicit N/A responses, entered weather and notes, and a certification statement with a blank signature line.
 
 Railway's Nixpacks install step explicitly includes development dependencies so tsx and Vite are available when NODE_ENV is production. The runtime start command remains unchanged.
 
@@ -25,7 +29,7 @@ Use Node 20 (as specified in .node-version), then:
 ```sh
 npm ci
 npm run check
-npm test -- tests/tank.test.ts
+npm test -- tests/tank.test.ts tests/reporting.test.ts --hookTimeout=45000
 npm run build
 ```
 

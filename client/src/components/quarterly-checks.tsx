@@ -16,14 +16,17 @@ export function QuarterlyChecks({ checks, disabled, onChange }: {
       const index = question.number - 1;
       const check = checks[index];
       const prefix = `quarterly-check-${question.number}`;
-      return <fieldset key={question.number} className="py-4">
-        <legend className="text-sm font-medium pt-3">{question.number}. {question.text}</legend>
+      return <fieldset key={question.number} id={prefix} className="min-w-0 scroll-mt-24 py-4">
+        <legend className="pt-3 text-base font-medium">{question.number}. {question.text}</legend>
         <div className="flex flex-wrap items-center gap-2 my-3">
           {(["yes", "no", "n/a"] as const).map(answer => <Button key={answer} type="button" variant="outline"
             disabled={disabled} aria-pressed={check.answer === answer}
-            className={check.answer === answer ? checklistAnswerClass(answer) : ""}
+            className={"min-h-12 flex-1 sm:max-w-36 " + (check.answer === answer ? checklistAnswerClass(answer) : "")}
             onClick={() => onChange(index, { answer: check.answer === answer ? "" : answer })}>{answer.toUpperCase()}</Button>)}
-          <span className="text-xs text-muted-foreground">{!check.answer ? "Skipped / unanswered" : ""}</span>
+          {!check.answer && <span className="w-full text-xs text-muted-foreground sm:w-auto">Unanswered</span>}
+          {check.answer === "no" && <span className="w-full text-sm font-medium sm:w-auto">
+            {check.closeoutDate && check.correctiveAction?.trim() ? "Closed" : "Open finding"}
+          </span>}
         </div>
         {(check.answer === "no" || check.deficiency || check.correctiveAction || check.closeoutDate) && <div className="grid sm:grid-cols-2 gap-4">
           <div><label htmlFor={`${prefix}-deficiency`} className="text-sm font-medium">Deficiency found{check.answer === "no" && " *"}</label>

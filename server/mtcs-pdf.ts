@@ -4,7 +4,7 @@ export const reportColors = {
   blue: "#548dd4", navy: "#20355b", muted: "#53657c", pale: "#eef4fc", line: "#dce5ef",
 };
 
-export interface ReportRow { text: string; answer?: string; number?: number; neutral?: boolean }
+export interface ReportRow { text: string; answer?: string; number?: number; neutral?: boolean; finding?: boolean }
 
 /** Shared layout for every MTCS checklist and evaluation PDF. */
 export class MtcsReport {
@@ -15,7 +15,7 @@ export class MtcsReport {
   readonly bottom = 718;
   y = 36;
 
-  constructor(title: string) {
+  constructor(title: string, readonly draft = false) {
     this.doc = new PDFDocument({
       size: "LETTER", margins: { top: 36, bottom: 74, left: 36, right: 36 }, bufferPages: true,
       info: { Title: title, Author: "Midwest Training and Consulting Services" },
@@ -48,6 +48,20 @@ export class MtcsReport {
     this.y += 14;
     this.paragraph(eyebrow, true, reportColors.muted, 8);
     this.paragraph(title, true, reportColors.blue, 22);
+  }
+
+  summary(metrics: { label: string; value: string; caution?: boolean }[]) {
+    this.ensure(56);
+    const column = this.width / metrics.length;
+    this.doc.roundedRect(this.x, this.y, this.width, 46, 5).fill(reportColors.pale);
+    metrics.forEach(({ label, value, caution }, index) => {
+      const x = this.x + column * index + 12;
+      this.doc.font("Helvetica-Bold").fontSize(8).fillColor(reportColors.muted)
+        .text(label.toUpperCase(), x, this.y + 8, { lineBreak: false });
+      this.doc.fontSize(15).fillColor(caution ? "#98460b" : reportColors.navy)
+        .text(value, x, this.y + 21, { lineBreak: false });
+    });
+    this.y += 56;
   }
 
   sectionHeight(title: string, results = false) {
@@ -87,7 +101,9 @@ export class MtcsReport {
     if (!rows.length) return;
     const heading = this.sectionHeight(title, true);
     const total = heading + rows.reduce((sum, row) => sum + this.rowHeight(row.text), 0);
-    this.ensure(total <= this.bottom - 36 ? total : heading + Math.min(this.rowHeight(rows[0]?.text || ""), 80));
+    // Keep short groups together. Let long sections fill the available space and
+    // repeat the heading on continuation pages, so half a sheet isn't wasted.
+    this.ensure(total <= 300 ? total : heading + Math.min(this.rowHeight(rows[0].text) + (rows[1] ? this.rowHeight(rows[1].text) : 0), 110));
     this.section(title, number, true);
     for (const row of rows) {
       let remaining = row.text;
@@ -104,7 +120,7 @@ export class MtcsReport {
           .text(String(row.number).padStart(2, "0"), 40, this.y + 6, { width: 20 });
         this.doc.font("Helvetica").fontSize(9).fillColor(reportColors.navy)
           .text(part, 66, this.y + 5, { width: 422, lineGap: 1 });
-        if (!continued) this.badge(row.answer, 504, this.y + (partHeight - 16) / 2, row.neutral);
+        if (!continued) this.badge(row.answer, 504, this.y + (partHeight - 16) / 2, row.neutral, row.finding);
         this.y += partHeight;
         this.rule();
         remaining = remaining.slice(part.length).trimStart();
@@ -114,10 +130,11 @@ export class MtcsReport {
     this.y += 10;
   }
 
-  badge(answer: string | undefined, x: number, y: number, neutral = false) {
+  badge(answer: string | undefined, x: number, y: number, neutral = false, finding = answer === "no") {
     const label = answer === "skipped" ? "SKIPPED" : answer === "yes" ? "YES" : answer === "no" ? "NO" : answer === "na" || answer === "n/a" ? "N/A" : "OPEN";
-    const color = neutral ? reportColors.navy : answer === "yes" ? "#187347" : answer === "no" ? "#b63737" : reportColors.muted;
-    const fill = neutral ? reportColors.pale : answer === "yes" ? "#e8f4ed" : answer === "no" ? "#fdecec" : "#f0f3f7";
+    const answered = answer === "yes" || answer === "no";
+    const color = neutral ? reportColors.navy : !answered ? reportColors.muted : finding ? "#98460b" : "#187347";
+    const fill = neutral ? reportColors.pale : !answered ? "#f0f3f7" : finding ? "#fff0d8" : "#e8f4ed";
     this.doc.roundedRect(x, y, 62, 16, 8).fill(fill);
     this.doc.font("Helvetica-Bold").fontSize(8).fillColor(color)
       .text(label, x, y + 4, { width: 62, align: "center" });
@@ -141,6 +158,7 @@ export class MtcsReport {
       this.doc.moveTo(this.x, 736).lineTo(this.x + this.width, 736).strokeColor(reportColors.blue).lineWidth(0.8).stroke();
       this.doc.font("Helvetica-Bold").fontSize(8).fillColor(reportColors.blue)
         .text("Midwest Training and Consulting Services", this.x, 746, { lineBreak: false });
+      if (this.draft) this.doc.fillColor("#98460b").text("DRAFT", 447, 746, { lineBreak: false });
       this.doc.font("Helvetica").fontSize(7).fillColor(reportColors.muted);
       if (includeContact) this.doc.text("13470 S Arapahoe Drive, Suite 130, Olathe, KS 66062 | 913-712-8077", this.x, 758, { lineBreak: false });
       this.doc.text("MTCS | " + (i + 1) + " / " + range.count, 510, 746, { lineBreak: false });

@@ -136,7 +136,10 @@ export default function AdminPage() {
         });
         if (res.status === 409) { toast({ title: "Email already in use", variant: "destructive" }); setSaving(false); return; }
         if (!res.ok) throw new Error((await res.json()).error || "Create failed");
-        toast({ title: "Client created", description: `Welcome email sent to ${form.email}.` });
+        const { welcomeEmailSent } = await res.json();
+        toast({ title: "Client created", description: welcomeEmailSent
+          ? "Account notification sent to MTCS. Share access details with the client separately."
+          : "The MTCS notification failed. Share access details with the client separately." });
         setShowModal(false);
         loadUsers();
       }

@@ -9,6 +9,7 @@ import { ClipboardCheck, Droplets, ShieldCheck } from "lucide-react";
 
 export default function LoginPage() {
   const { login } = useStore();
+  const [trusted, setTrusted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({ email: "", password: "" });
   const { toast } = useToast();
@@ -17,7 +18,7 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await login(form.email, form.password);
+      await login(form.email, form.password, trusted);
     } catch (err: any) {
       toast({ title: "Sign in failed", description: err.message, variant: "destructive" });
     } finally {
@@ -32,7 +33,7 @@ export default function LoginPage() {
         <div>
           {/* Logo */}
           <div className="mb-10">
-            <img src="/mtcs-logo.jpeg" alt="Midwest Training and Consulting Services" className="w-48 rounded-xl" style={{ background: 'white', padding: '10px' }} />
+            <img src="/mtcs-logo.jpeg" alt="Midwest Training and Consulting Services" className="w-56 h-20 object-cover rounded-xl" style={{ background: 'white', padding: '10px' }} />
           </div>
           <h2 className="text-3xl font-bold mb-4 leading-tight" style={{ color: '#ffffff' }}>Environmental Compliance Made Simple</h2>
           <p className="text-base leading-relaxed" style={{ color: 'rgba(255,255,255,0.75)' }}>
@@ -41,7 +42,7 @@ export default function LoginPage() {
         </div>
         <div className="space-y-4">
           {[
-            { icon: ShieldCheck, title: "SPCC Inspections", desc: "40 CFR Part 112 compliant monthly checklists" },
+            { icon: ShieldCheck, title: "SPCC Inspections", desc: "Monthly inspections and transfer records" },
             { icon: Droplets, title: "Stormwater Inspections", desc: "MSGP/SWPPP monthly inspection documentation" },
             { icon: ClipboardCheck, title: "Compliance Reports", desc: "Generate professional PDF reports instantly" },
           ].map(({ icon: Icon, title, desc }) => (
@@ -86,7 +87,13 @@ export default function LoginPage() {
                   <Input id="password" data-testid="input-password" type="password" placeholder="••••••••" value={form.password}
                     onChange={e => setForm(f => ({ ...f, password: e.target.value }))} required className="mt-1" />
                 </div>
-                <Button type="submit" className="w-full" disabled={loading} data-testid="button-submit">
+                <label className="flex items-start gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="mt-1 w-5 h-5 shrink-0 accent-primary" checked={trusted} onChange={e=>setTrusted(e.target.checked)} />
+                  <span>Allow offline access on this private device for 8 hours
+                    <span className="block text-xs text-muted-foreground mt-1">Reopen saved inspections without a connection. Sign back in to sync if you close this tab.</span>
+                  </span>
+                </label>
+                <Button type="submit" className="w-full min-h-11" disabled={loading} data-testid="button-submit">
                   {loading ? "Please wait..." : "Sign In"}
                 </Button>
                 <div className="text-center text-xs text-muted-foreground border-t border-border pt-3">

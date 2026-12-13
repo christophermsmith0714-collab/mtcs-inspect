@@ -14,7 +14,7 @@
     --popover: 0 0% 100%;
     --popover-foreground: 224 50% 24%;
 
-    --primary: 213 60% 58%;
+    --primary: 215 79% 40%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 210 15% 90%;
@@ -29,11 +29,12 @@
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 210 15% 85%;
+    --border: 214 34% 87%;
+    --button-outline: hsl(var(--border));
     --input: 210 15% 85%;
     --ring: 213 60% 58%;
 
-    --radius: 0.5rem;
+    --radius: 0.625rem;
 
     --success: 140 55% 40%;
     --warning: 38 90% 50%;
@@ -140,4 +141,33 @@
   .main-content-safe {
     padding-top: 0;
   }
+}
+/* Keep controls comfortable on touch screens, including when a keyboard opens. */
+.shadcn-card { border-color: hsl(var(--border)); }
+button:not(:disabled), select:not(:disabled) { cursor: pointer; }
+button.bg-primary:hover:not(:disabled) { background-color: hsl(215 80% 34%); }
+button[aria-pressed] { min-height: 44px; }
+main { scroll-padding-block: 5rem 8rem; }
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select { font-size: 16px !important; min-height: 44px; }
+  .fixed.bottom-0 { padding-bottom: max(0.75rem, env(safe-area-inset-bottom,0px)); }
+}
+
+/* Keep a dense table on wide screens. Each row becomes one labeled group in the field. */
+@media (max-width: 1199px) {
+  .annual-table table, .annual-table tbody, .annual-table tr, .annual-table td {
+    display: block; min-width: 0; width: 100%;
+  }
+  .annual-table thead { display: none; }
+  .annual-table tr { border: 1px solid hsl(var(--border)); border-radius: 12px; margin-bottom: 1rem; padding: 10px; }
+  .annual-table td { border: 0; padding: 6px 2px; font-size: 15px; text-align: left; }
+  .annual-table td::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .annual-table td label { min-height: 44px; justify-content: center; flex: 1; }
+  .annual-table td > div:not(.flex) label { justify-content: start; gap: 9px; }
+  .annual-table td input:not([type=radio]):not([type=checkbox]), .annual-table textarea {
+    border: 1px solid hsl(var(--border)); background: hsl(var(--card)); border-radius: 8px; padding: 9px;
+    font-size: 16px; min-height: 44px;
+  }
+  .annual-table td .flex { flex-wrap: wrap; }
+  .annual-evaluation .flex { flex-wrap: wrap; }
 }

@@ -12,6 +12,7 @@ import { useStore } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { type Template, type Question } from "@/lib/data";
+import { findingRule, type FindingAnswer } from "@shared/findings";
 import {
   Plus, Pencil, Trash2, ChevronDown, ChevronUp,
   ArrowLeft, Save, Loader2, ClipboardList, GripVertical, X
@@ -22,9 +23,24 @@ type QuestionDraft = {
   section: string;
   questionText: string;
   recommendResponse: string;
+  findingAnswer?: string | null;
   order: number;
   dirty?: boolean;
 };
+
+function FindingPicker({ value, onChange }: { value: FindingAnswer; onChange: (value: FindingAnswer) => void }) {
+  return (
+    <label className="block text-sm font-medium">
+      Flag a finding when
+      <select className="mt-1 block min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+        value={value} onChange={event => onChange(event.target.value as FindingAnswer)}>
+        <option value="no">Answer is No</option>
+        <option value="yes">Answer is Yes</option>
+        <option value="neutral">Neither answer (information only)</option>
+      </select>
+    </label>
+  );
+}
 
 export default function ChecklistBuilderPage({ templateId }: { templateId: number }) {
   const [, navigate] = useHashLocation();
@@ -47,6 +63,7 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
   const [addSection, setAddSection] = useState("");
   const [addText, setAddText] = useState("");
   const [addRecommend, setAddRecommend] = useState("");
+  const [addFinding, setAddFinding] = useState<FindingAnswer>("no");
   const [addSaving, setAddSaving] = useState(false);
 
   // Inline editing
@@ -54,6 +71,7 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
   const [editSection, setEditSection] = useState("");
   const [editText, setEditText] = useState("");
   const [editRecommend, setEditRecommend] = useState("");
+  const [editFinding, setEditFinding] = useState<FindingAnswer>("no");
   const [editSaving, setEditSaving] = useState(false);
 
   // Section collapse state
@@ -139,12 +157,14 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
         section: addSection.trim(),
         questionText: addText.trim(),
         recommendResponse: addRecommend.trim(),
+        findingAnswer: addFinding,
       });
       if (!res.ok) throw new Error((await res.json()).error || "Failed to add question");
       const q = await res.json();
       setQuestions(prev => [...prev, { ...q, dirty: false }]);
       setAddText("");
       setAddRecommend("");
+      setAddFinding("no");
       // Keep section for quick multi-add
       toast({ title: "Question added" });
     } catch (err: any) {
@@ -159,6 +179,7 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
     setEditSection(q.section);
     setEditText(q.questionText);
     setEditRecommend(q.recommendResponse || "");
+    setEditFinding(findingRule(q, template?.type));
   };
 
   const handleSaveQuestion = async (id: number) => {
@@ -172,6 +193,7 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
         section: editSection.trim(),
         questionText: editText.trim(),
         recommendResponse: editRecommend.trim(),
+        findingAnswer: editFinding,
       });
       if (!res.ok) throw new Error((await res.json()).error || "Update failed");
       const updated = await res.json();
@@ -334,8 +356,9 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
                   rows={2}
                 />
               </div>
-              <div>
-                <Label className="text-xs">Recommendation if answered NO</Label>
+              <FindingPicker value={addFinding} onChange={setAddFinding} />
+              <div hidden={addFinding === "neutral"}>
+                <Label className="text-xs">Recommended action when flagged</Label>
                 <Textarea
                   value={addRecommend}
                   onChange={e => setAddRecommend(e.target.value)}
@@ -349,7 +372,7 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
                   {addSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                   Add Question
                 </Button>
-                <Button variant="outline" onClick={() => { setShowAddQuestion(false); setAddSection(""); setAddText(""); setAddRecommend(""); }}>
+                <Button variant="outline" onClick={() => { setShowAddQuestion(false); setAddSection(""); setAddText(""); setAddRecommend(""); setAddFinding("no"); }}>
                   Cancel
                 </Button>
               </div>
@@ -405,8 +428,9 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
                               <Label className="text-xs">Question Text</Label>
                               <Textarea value={editText} onChange={e => setEditText(e.target.value)} className="mt-1 text-sm resize-none" rows={2} />
                             </div>
-                            <div>
-                              <Label className="text-xs">Recommendation if NO</Label>
+                            <FindingPicker value={editFinding} onChange={setEditFinding} />
+                            <div hidden={editFinding === "neutral"}>
+                              <Label className="text-xs">Recommended action when flagged</Label>
                               <Textarea value={editRecommend} onChange={e => setEditRecommend(e.target.value)} className="mt-1 text-sm resize-none" rows={2} placeholder="Leave blank if not needed" />
                             </div>
                             <div className="flex gap-2 pt-1">
@@ -424,11 +448,14 @@ export default function ChecklistBuilderPage({ templateId }: { templateId: numbe
                             <span className="text-xs font-bold text-muted-foreground bg-muted rounded px-1.5 py-0.5 mt-0.5 flex-shrink-0">{questions.indexOf(q) + 1}</span>
                             <div className="flex-1 min-w-0">
                               <p className="text-sm leading-relaxed">{q.questionText}</p>
-                              {q.recommendResponse && (
-                                <p className="text-xs text-muted-foreground mt-1 italic">
-                                  <span className="font-medium not-italic text-orange-600 dark:text-orange-400">If No:</span> {q.recommendResponse}
-                                </p>
-                              )}
+                              <p className="text-xs text-muted-foreground mt-1">
+                                {findingRule(q, template.type) === "neutral" ? "Information only" : <>
+                                  <span className="font-semibold text-amber-800 dark:text-amber-300">
+                                    Flag {findingRule(q, template.type).toUpperCase()}
+                                  </span>
+                                  {q.recommendResponse && <span> · {q.recommendResponse}</span>}
+                                </>}
+                              </p>
                             </div>
                             <div className="flex gap-1 flex-shrink-0 ml-2">
                               <Button

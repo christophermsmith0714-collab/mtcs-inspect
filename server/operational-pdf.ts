@@ -9,7 +9,7 @@ export async function generateOperationalPDF(data: {
 }) {
   const record = data.recordData;
   const title = recordTemplates.find(template => template.type === record.kind)!.name;
-  const report = new MtcsReport(title);
+  const report = new MtcsReport(title, data.status !== "completed");
   report.header(title, `MTCS  /  ${recordCategory(record.kind).toUpperCase()}`);
   report.paragraph(data.status === "completed" ? "COMPLETED RECORD" : "DRAFT - INCOMPLETE RECORD", true, reportColors.muted);
   if (data.inspectionName && data.inspectionName !== title) report.field("Record name", data.inspectionName);
@@ -71,6 +71,13 @@ export async function generateOperationalPDF(data: {
   }
   if (record.kind === "controlled_drainage") { section(0); section(1); rows(); section(2); section(3); }
   if (record.kind === "american_concrete_quarterly") {
+    const summary = quarterlySummary(record);
+    report.summary([
+      { label: "Checks answered", value: `${record.checks.filter(check => check.answer).length} / ${record.checks.length}` },
+      { label: "Findings", value: String(summary.count) },
+      { label: "Open actions", value: String(summary.openNumbers.length), caution: summary.openNumbers.length > 0 },
+    ]);
+    if (summary.openNumbers.length) report.paragraph("Follow up on " + (summary.openNumbers.length === 1 ? "check " : "checks ") + summary.openNumbers.join(", ") + ".", true);
     report.paragraph("Routine Quarterly Inspection Checklist", true);
     report.paragraph(quarterlyGuidance);
     report.paragraph("SKIPPED means no response was recorded. N/A means the inspector marked the item not applicable.", false, reportColors.muted);
@@ -86,7 +93,6 @@ export async function generateOperationalPDF(data: {
         return { number: question.number, text: [question.text, ...details].join("\n"), answer: check.answer || "skipped" };
       }), true);
     }
-    const summary = quarterlySummary(record);
     report.section("Quarterly closeout summary", ++number);
     report.paragraph(`Deficiencies (NO items): ${summary.count}`);
     report.paragraph(summary.count === 0 ? "No deficiencies recorded." : summary.allClosed ? "All deficiencies have a corrective action and closeout date." : `Still open: checks ${summary.openNumbers.join(", ")}`);

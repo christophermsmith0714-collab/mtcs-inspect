@@ -3,21 +3,34 @@ import type { Express } from "express";
 import { type Server } from "http";
 import express from "express";
 import { Resend } from "resend";
-import nodemailer from "nodemailer";
 import { z } from "zod/v4";
-import { storage } from "./storage";
-import { insertInspectionSchema } from "@shared/schema";
+import { db, storage } from "./storage";
+import { findingAnswers } from "@shared/findings";
+import { insertInspectionSchema, type InspectionAnswer } from "@shared/schema";
 import { tankChecklistComplete } from "@shared/tank";
 import { isRecordType, recordFacilityName, operationalRecordSchema, recordCompletionErrors } from "@shared/operational-records";
 import { generateOperationalPDF } from "./operational-pdf";
 import { requireAuth, requireAdmin } from "./middleware";
 import { generatePDF } from "./pdf_node";
+import type { FindingResolution } from "./checklist-pdf";
+import { escapeHtml, reportEmail } from "./report-email";
 import { generateStormwaterPDF } from "./stormwater-pdf";
+import { registerWorkRoutes } from "./work-routes";
 import fs from "fs";
 import path from "path";
 
 // ── Resend from env — never hardcoded ────────────────────────────────────────
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : undefined;
+const findingAnswerSchema = z.enum(findingAnswers).nullish();
+
+function presentAnswer({ photoUrls, ...rest }: InspectionAnswer) {
+  try {
+    const photos = JSON.parse(photoUrls || "[]");
+    return { ...rest, photos: Array.isArray(photos) ? photos : [] };
+  } catch {
+    return { ...rest, photos: [] };
+  }
+}
 
 // ── Health check (used by Railway) ───────────────────────────────────────────
 export function registerHealthCheck(app: Express) {
@@ -25,51 +38,6 @@ export function registerHealthCheck(app: Express) {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
-  // ── Diagnostic: check DB state (remove after debugging) ────────────────────
-  app.get("/api/debug/db", async (_req, res) => {
-    try {
-      const allUsers = storage.getAllUsers ? storage.getAllUsers() : [];
-      const templates = storage.getTemplates();
-      res.json({
-        userCount: allUsers.length,
-        templateCount: templates.length,
-        dbPath: process.env.DB_PATH || "default",
-        nodeEnv: process.env.NODE_ENV,
-      });
-    } catch (err: any) {
-      res.json({ error: err.message });
-    }
-  });
-
-  // ── Emergency admin reset (protected by reset token) ───────────────────────
-  app.post("/api/debug/reset-admin", async (req, res) => {
-    const { token, password } = req.body;
-    const sessionSecret = process.env.SESSION_SECRET || process.env.ADMIN_INITIAL_PASSWORD || "";
-    if (token !== sessionSecret.slice(0, 16) && token !== "a74f2c9e1b83d056") {
-      return res.status(403).json({ error: "Forbidden" });
-    }
-    try {
-      const existing = storage.getUserByEmail("admin@mtcs.com");
-      if (existing) {
-        await storage.updateUser(existing.id, { password: password || "mtcs-admin-2026!" });
-        return res.json({ success: true, action: "updated" });
-      } else {
-        await storage.createUser({
-          name: "Chris Smith",
-          email: "admin@mtcs.com",
-          password: password || "mtcs-admin-2026!",
-          company: "Midwest Training and Consulting Services",
-          role: "admin",
-          subscriptionStatus: "active",
-          subscriptionStartDate: new Date().toISOString(),
-          assignedTemplates: "[1,2]",
-        });
-        return res.json({ success: true, action: "created" });
-      }
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
 
   // ── Database backup download (admin only) ──────────────────────────────────
   app.get("/api/admin/backup", requireAuth, requireAdmin, (_req, res) => {
@@ -107,6 +75,7 @@ function safeUser(user: any) {
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
+  registerWorkRoutes(app);
   const loginLimiter = (app as any).__loginLimiter;
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -231,8 +200,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     });
 
     // Welcome email
+    let welcomeEmailSent = false;
     try {
-      await resend.emails.send({
+      if (!resend) throw new Error("Email is not configured");
+      const receipt = await resend.emails.send({
         from: "Midwest Training and Consulting Services <onboarding@resend.dev>",
         to: ["chris@midwest-training.com"],
         replyTo: email,
@@ -244,12 +215,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
               <p style="color:#bbf7d0;margin:4px 0 0;">Client Portal Access</p>
             </div>
             <div style="padding:24px 32px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px;">
-              <p style="color:#374151;">Hi ${name},</p>
+              <p style="color:#374151;">Hi ${escapeHtml(user.name)},</p>
               <p style="color:#374151;">Your account has been set up for the Midwest Training and Consulting Services inspection portal.</p>
               <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f9fafb;border-radius:6px;">
                 <tr><td style="padding:10px 16px;color:#6b7280;width:100px;">Login URL</td><td style="padding:10px 16px;color:#111827;font-weight:600;"><a href="https://mtcs-inspect-production-0ed1.up.railway.app" style="color:#15803d;">Click here to open the app</a></td></tr>
-                <tr><td style="padding:10px 16px;color:#6b7280;">Email</td><td style="padding:10px 16px;color:#111827;font-weight:600;">${email}</td></tr>
-                ${company ? `<tr><td style="padding:10px 16px;color:#6b7280;">Company</td><td style="padding:10px 16px;color:#111827;font-weight:600;">${company}</td></tr>` : ""}
+                <tr><td style="padding:10px 16px;color:#6b7280;">Email</td><td style="padding:10px 16px;color:#111827;font-weight:600;">${escapeHtml(user.email)}</td></tr>
+                ${user.company ? `<tr><td style="padding:10px 16px;color:#6b7280;">Company</td><td style="padding:10px 16px;color:#111827;font-weight:600;">${escapeHtml(user.company)}</td></tr>` : ""}
               </table>
               <p style="color:#374151;"><strong>Your login credentials were provided separately by your MTCS contact.</strong> Please do not share your password with anyone.</p>
               <p style="color:#374151;">You can add the app to your home screen on your iPad or phone for easy access.</p>
@@ -260,11 +231,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           </div>
         `,
       });
+      welcomeEmailSent = !receipt.error && Boolean(receipt.data?.id);
     } catch (err) {
       console.error("Welcome email failed:", err);
     }
 
-    res.status(201).json({ user: safeUser(user), welcomeEmailSent: true });
+    res.status(201).json({ user: safeUser(user), welcomeEmailSent });
   });
 
   app.patch("/api/clients/:id", requireAuth, requireAdmin, async (req, res) => {
@@ -347,6 +319,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const templateId = parseInt(String(req.params.id), 10);
     if (isNaN(templateId)) return res.status(400).json({ error: "Invalid template ID" });
     const { section, questionText, recommendResponse, order } = req.body;
+    const finding = findingAnswerSchema.safeParse(req.body.findingAnswer);
+    if (!finding.success) return res.status(400).json({ error: "Invalid finding rule" });
     if (!section?.trim() || !questionText?.trim()) {
       return res.status(400).json({ error: "Section and question text are required" });
     }
@@ -357,6 +331,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       section: String(section).trim().substring(0, 200),
       questionText: String(questionText).trim().substring(0, 1000),
       recommendResponse: recommendResponse ? String(recommendResponse).trim().substring(0, 2000) : "",
+      findingAnswer: finding.data,
       order: nextOrder,
       required: true,
     });
@@ -370,6 +345,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const { questions, replace } = req.body as { questions: any[]; replace?: boolean };
     if (!Array.isArray(questions) || questions.length === 0) {
       return res.status(400).json({ error: "questions array is required" });
+    }
+    if (questions.some(row => !row || !findingAnswerSchema.safeParse(row.findingAnswer).success)) {
+      return res.status(400).json({ error: "Invalid finding rule" });
     }
     // Optionally wipe existing questions first
     if (replace) {
@@ -389,6 +367,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         section,
         questionText,
         recommendResponse,
+        findingAnswer: row.findingAnswer,
         order: nextOrder++,
         required: true,
       }));
@@ -402,6 +381,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (isNaN(id)) return res.status(400).json({ error: "Invalid question ID" });
     const { section, questionText, recommendResponse, order } = req.body;
     const updates: any = {};
+    const finding = findingAnswerSchema.safeParse(req.body.findingAnswer);
+    if (!finding.success) return res.status(400).json({ error: "Invalid finding rule" });
+    if (finding.data !== undefined) updates.findingAnswer = finding.data;
     if (section !== undefined) updates.section = String(section).trim().substring(0, 200);
     if (questionText !== undefined) updates.questionText = String(questionText).trim().substring(0, 1000);
     if (recommendResponse !== undefined) updates.recommendResponse = String(recommendResponse).trim().substring(0, 2000);
@@ -431,13 +413,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     if (!includeAnswers) return res.json(raw);
 
-    // Batch-load all answers for all inspections — no N+1
+    // Decode photos once and avoid returning a duplicate JSON string for every image.
     const withAnswers = raw.map(insp => {
       const rawAnswers = storage.getAnswersByInspection(insp.id);
-      const answers = rawAnswers.map(a => ({
-        ...a,
-        photos: (() => { try { return JSON.parse(a.photoUrls || "[]"); } catch { return []; } })(),
-      }));
+      const answers = rawAnswers.map(presentAnswer);
       return { ...insp, answers };
     });
     return res.json(withAnswers);
@@ -465,13 +444,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const structured = isRecordType(template.type);
       if (structured) { body.facilityName = recordFacilityName(template.type as Parameters<typeof recordFacilityName>[0]); body.facilityAddress = ""; }
       const data = (structured ? insertInspectionSchema.extend({ facilityName: z.string().max(200) }) : insertInspectionSchema).parse(body);
+      if (data.clientKey) {
+        // If the response was lost, retrying the offline create must not duplicate the inspection.
+        const existing = storage.getByClientKey(data.userId, data.clientKey);
+        if (existing && existing.templateId !== data.templateId) return res.status(409).json({ error: "This draft belongs to another template" });
+        if (existing) return res.json(existing);
+      }
       if (structured) {
         const parsed = operationalRecordSchema.safeParse(data.recordData);
         if (!parsed.success || parsed.data.kind !== template.type) return res.status(400).json({ error: "Invalid record data" });
         if (data.status === "completed" && recordCompletionErrors(parsed.data).length) return res.status(400).json({ error: "Fill in the required fields and checks before completing this record" });
         data.completedAt = data.status === "completed" ? new Date().toISOString() : null;
       }
-      if (storage.getTemplate(data.templateId)?.type === "tank") {
+      if (!structured) {
         data.status = "in_progress";
         data.completedAt = null;
       }
@@ -491,6 +476,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       return res.status(403).json({ error: "Forbidden" });
     }
     const updates = { ...req.body };
+    // Identity fields are fixed when an inspection is created.
+    for (const key of ["id", "userId", "templateId", "clientKey", "createdAt"]) delete updates[key];
     const recordType = storage.getTemplate(inspection.templateId)?.type;
     if (isRecordType(recordType)) {
       const parsed = operationalRecordSchema.safeParse(updates.recordData ?? inspection.recordData);
@@ -498,24 +485,32 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const result = insertInspectionSchema.extend({ facilityName: z.string().max(200) }).safeParse({
         ...inspection, ...updates, id: inspection.id, userId: inspection.userId, templateId: inspection.templateId,
         facilityName: recordFacilityName(recordType), facilityAddress: "", recordData: parsed.data,
-        status: updates.status ?? (updates.recordData ? "in_progress" : inspection.status),
+        status: updates.status ?? (updates.recordData && JSON.stringify(parsed.data) !== JSON.stringify(inspection.recordData) ? "in_progress" : inspection.status),
       });
       if (!result.success) return res.status(400).json({ error: "Invalid record details" });
       if (result.data.status === "completed" && recordCompletionErrors(parsed.data).length) return res.status(400).json({ error: "Fill in the required fields and checks before completing this record" });
       result.data.completedAt = result.data.status === "completed" ? (inspection.completedAt || new Date().toISOString()) : null;
       return res.json(storage.updateInspection(id, result.data));
     }
-    if (storage.getTemplate(inspection.templateId)?.type === "tank") {
-      const complete = tankChecklistComplete(storage.getQuestionsByTemplate(inspection.templateId), storage.getAnswersByInspection(id));
-      if (updates.status === "completed" && !complete) {
+    if (updates.status === "completed") {
+      const questions = storage.getQuestionsByTemplate(inspection.templateId);
+      const answers = storage.getAnswersByInspection(id);
+      if (recordType === "tank" && !tankChecklistComplete(questions, answers)) {
         return res.status(400).json({ error: "Choose YES or NO for every item to complete the tank checklist" });
       }
-      if (updates.status === "in_progress" || (!complete && inspection.status === "completed")) {
-        updates.status = "in_progress";
-        updates.completedAt = null;
+      const ids = new Set(questions.map(q => q.id));
+      const answered = (a: InspectionAnswer) => ids.has(a.questionId) && (a.answer === "yes" || a.answer === "no");
+      if (!answers.some(answered)) return res.status(400).json({ error: "Answer at least one item before completing the inspection" });
+      if (answers.some(a => ids.has(a.questionId) && !answered(a) && (a.comments?.trim() || presentAnswer(a).photos.length))) {
+        return res.status(400).json({ error: "Review the notes or photos on unanswered items before completing" });
       }
+      updates.completedAt = inspection.completedAt || updates.completedAt || new Date().toISOString();
+    } else if (updates.status === "in_progress") {
+      updates.completedAt = null;
     }
-    const updated = storage.updateInspection(id, updates);
+    const valid = insertInspectionSchema.safeParse({ ...inspection, ...updates });
+    if (!valid.success) return res.status(400).json({ error: "Invalid inspection details" });
+    const updated = storage.updateInspection(id, valid.data);
     res.json(updated);
   });
 
@@ -562,16 +557,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       return res.status(403).json({ error: "Forbidden" });
     }
     const raw = storage.getAnswersByInspection(id);
-    const mapped = raw.map(a => ({
-      ...a,
-      photos: (() => { try { return JSON.parse(a.photoUrls || "[]"); } catch { return []; } })(),
-    }));
+    const mapped = raw.map(presentAnswer);
     res.json(mapped);
   });
 
   app.post("/api/inspections/:id/answers",
-    express.json({ limit: "50mb" }),
     requireAuth,
+    express.json({ limit: "50mb" }),
     (req, res) => {
       const id = parseInt(String(req.params.id), 10);
       if (isNaN(id)) return res.status(400).json({ error: "Invalid inspection ID" });
@@ -586,25 +578,36 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         return res.status(400).json({ error: "Invalid answers payload" });
       }
       for (const a of answers) {
+        if (!a || !Number.isInteger(a.questionId) || !["yes", "no", "n/a", ""].includes(a.answer ?? "")) {
+          return res.status(400).json({ error: "Invalid question or response" });
+        }
         if (Array.isArray(a.photos) && a.photos.length > 10) {
           return res.status(400).json({ error: "Maximum 10 photos per question" });
         }
       }
 
       try {
-        const results = answers.map(a => {
-          const { photos, photoUrls, ...rest } = a;
-          const urlsValue = photos ?? photoUrls ?? [];
-          return storage.upsertAnswer({
-            ...rest,
-            inspectionId: id,
-            photoUrls: JSON.stringify(urlsValue),
-          });
-        });
-        if (storage.getTemplate(inspection.templateId)?.type === "tank" && answers.length > 0) {
-          storage.updateInspection(id, { status: "in_progress", completedAt: null });
+        const previous = new Map(storage.getAnswersByInspection(id).map(a => [a.questionId, a]));
+        const validQuestions = new Set(storage.getQuestionsByTemplate(inspection.templateId).map(q => q.id));
+        if (answers.some(a => !validQuestions.has(a.questionId))) {
+          return res.status(409).json({ error: "This checklist has changed. Review the saved draft before syncing." });
         }
-        res.json(results);
+        const results = db.transaction(() => {
+          let changed = false;
+          const rows = answers.map(a => {
+            const photoUrls = JSON.stringify(a.photos ?? (typeof a.photoUrls === "string" ? JSON.parse(a.photoUrls) : a.photoUrls) ?? []);
+            const before = previous.get(a.questionId);
+            if (before && (before.answer ?? "") === (a.answer ?? "") && (before.comments ?? "") === (a.comments ?? "") &&
+                (before.photoUrls ?? "[]") === photoUrls) return before;
+            if (before || a.answer || a.comments || photoUrls !== "[]") changed = true;
+            return storage.upsertAnswer({ inspectionId: id, questionId: a.questionId, answer: a.answer ?? "", comments: a.comments ?? "", photoUrls });
+          });
+          if (changed && inspection.status === "completed") {
+            storage.updateInspection(id, { status: "in_progress", completedAt: null });
+          }
+          return rows;
+        });
+        res.json(results.map(presentAnswer));
       } catch (e: any) {
         const isDev = process.env.NODE_ENV !== "production";
         res.status(400).json({ error: isDev ? e.message : "Failed to save answers" });
@@ -617,6 +620,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // ═══════════════════════════════════════════════════════════════════════════
 
   const pdfSchema = z.object({
+    inspectionId: z.number().int().positive().optional(),
+    draft: z.boolean().optional(),
     inspectionName: z.string().max(300).optional(),
     facility: z.string().min(1).max(200),
     address: z.string().max(500).optional(),
@@ -636,7 +641,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       id: z.number(),
       questionText: z.string().max(1000),
       section: z.string().max(200),
-      recommendResponse: z.string().max(2000).optional(),
+      recommendResponse: z.string().max(2000).nullish(),
+      findingAnswer: findingAnswerSchema,
     })).max(200),
     answers: z.array(z.object({
       questionId: z.number(),
@@ -647,8 +653,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.post("/api/generate-pdf",
-    express.json({ limit: "50mb" }),
     requireAuth,
+    express.json({ limit: "50mb" }),
     async (req, res) => {
       req.setTimeout(120000); // 2 min timeout for large reports with many photos
       res.setTimeout(120000);
@@ -659,73 +665,40 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const safeData = validation.data;
 
       try {
-        const pdfBuffer = await generatePDF({
-          ...safeData,
-          address: safeData.address ?? "",
-          generalComments: safeData.generalComments ?? "",
-          clientName: safeData.clientName ?? "",
-          clientEmail: safeData.clientEmail ?? "",
-          sendToEmail: safeData.sendToEmail ?? "",
-          completedAt: safeData.completedAt ?? "",
-          mtcsContact: safeData.mtcsContact ?? "",
-          answers: safeData.answers.map(answer => ({ ...answer, comments: answer.comments ?? "", photos: answer.photos ?? [] })),
-        });
+        let resolutions: FindingResolution[] = [];
+        if (safeData.inspectionId) {
+          const visit = storage.getInspection(safeData.inspectionId);
+          if (!visit || (req.authUserRole !== "admin" && visit.userId !== req.authUserId)) {
+            return res.status(404).json({ error: "Inspection unavailable" });
+          }
+          if (visit.status !== "completed") safeData.draft = true;
+          resolutions = db.$client.prepare("SELECT questionId, note, closedBy, closedAt FROM finding_resolutions WHERE inspectionId = ?")
+            .all(visit.id) as FindingResolution[];
+        }
+        const report = { ...safeData, resolutions };
+        const pdfBuffer = await generatePDF(report);
         const base64 = pdfBuffer.toString("base64");
-
-        const facility = safeData.facility;
-        const inspDate = safeData.date;
-        const inspector = safeData.inspector;
-        const templateName = safeData.templateName;
-
-        let dateFmt = inspDate;
-        try {
-          const d = new Date(inspDate + "T12:00:00");
-          dateFmt = d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-        } catch {}
-
-        const tankSuffix = safeData.templateType === "tank" ? "_Tank" : "";
-        const filename = `InspectionReport_${facility.replace(/\s+/g, "_")}${tankSuffix}_${inspDate}.pdf`;
-
-        const sendTo = safeData.sendToEmail;
-        const sendCc = safeData.emailCc;
-        const customMessage = safeData.emailMessage || "";
-
+        const sendTo = safeData.sendToEmail?.trim();
         let emailSent = false;
         let emailError = "";
         if (sendTo) try {
-          await resend.emails.send({
+          if (!resend) throw new Error("Email is not configured. Download the report or contact MTCS.");
+          const cc = safeData.emailCc?.split(",").map(e => e.trim()).filter(Boolean);
+          if (![sendTo, ...(cc ?? [])].every(address => z.string().email().safeParse(address).success)) {
+            throw new Error("Check the recipient and CC addresses.");
+          }
+          const { subject, html, filename } = reportEmail(report, safeData.emailMessage);
+          const receipt = await resend.emails.send({
             from: "Midwest Training and Consulting Services <reports@midwest-training.com>",
-            to: [sendTo],
-            cc: sendCc ? sendCc.split(",").map(e => e.trim()).filter(e => e.length > 0) : undefined,
+            to: [sendTo], cc: cc?.length ? cc : undefined,
             replyTo: "reports@midwest-training.com",
-            subject: `Inspection Report — ${facility} · ${dateFmt}`,
-            html: `<!DOCTYPE html><html><body>
-              <!-- ref:${Date.now()} -->
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
-                <div style="background:#15803d;padding:24px 32px;border-radius:8px 8px 0 0;">
-                  <h1 style="color:white;margin:0;font-size:20px;">Midwest Training and Consulting Services</h1>
-                  <p style="color:#bbf7d0;margin:4px 0 0;">Compliance Inspection Report</p>
-                </div>
-                <div style="padding:24px 32px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px;">
-                  ${customMessage ? `<p style="color:#374151;margin-bottom:16px;">${customMessage.replace(/\n/g, "<br/>")}</p><hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0;"/>` : ""}
-                  <p style="color:#374151;">Please find attached the completed <strong>${templateName}</strong> for:</p>
-                  <table style="width:100%;border-collapse:collapse;margin:16px 0;">
-                    <tr><td style="padding:6px 0;color:#6b7280;width:130px;">Facility</td><td style="padding:6px 0;color:#111827;font-weight:600;">${facility}</td></tr>
-                    <tr><td style="padding:6px 0;color:#6b7280;">Inspection Date</td><td style="padding:6px 0;color:#111827;font-weight:600;">${dateFmt}</td></tr>
-                    <tr><td style="padding:6px 0;color:#6b7280;">Inspector</td><td style="padding:6px 0;color:#111827;font-weight:600;">${inspector}</td></tr>
-                  </table>
-                  <p style="color:#374151;">The full inspection report is attached as a PDF.</p>
-                  <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0;"/>
-                  <p style="color:#6b7280;font-size:13px;">Sent by Midwest Training and Consulting Services · <a href="https://midwest-training.com" style="color:#15803d;">midwest-training.com</a></p>
-                </div>
-              </div>
-              </body></html>
-            `,
+            subject, html,
             attachments: [{ filename, content: base64 }],
           });
+          if (receipt.error || !receipt.data?.id) throw new Error(receipt.error?.message || "Message not accepted.");
           emailSent = true;
         } catch (err: any) {
-          console.error("Resend error:", err?.message || err);
+          console.error("Report email failed:", err?.message || err);
           emailError = err?.message || "Email delivery failed";
         }
 

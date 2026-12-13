@@ -1,6 +1,6 @@
 # SPCC transfer and drainage records
 
-The Start New Inspection selector groups the following forms under **SPCC Inspections**:
+Select **New inspection** to open an assigned SPCC form.
 
 - Tank Level and Fluid Transfer Log: repeatable entries, including receiving-container identification and signed gallons added/removed. The supplied ullage guidance is shown without calculating a safe fill limit.
 - Transfer Procedure Checklist: all 14 supplied checks, YES/NO/N/A, comments/corrections, tank, representative, supplier, and typed inspector signature/date.
@@ -10,7 +10,7 @@ The new forms omit facility name, facility address, organization, and phone fiel
 
 Clients assigned an SPCC template automatically see these related forms. Administrators can also assign them individually. They are structured record forms rather than customizable question lists; opening one from Checklists opens its form, and Excel question import excludes them.
 
-Records support draft saving, reopening, editing, completion, and PDF download. Each added row must be filled before completion; the disposition list may be empty when no disposition is recorded. NO and N/A are recorded responses, not automatic assertions of safe operating conditions. Signature fields capture typed names. Editing a saved record returns it to draft unless it is explicitly completed again. Export includes unanswered checks as OPEN on draft PDFs.
+Records support draft saving, reopening, editing, completion and PDF download. Fill in each added row before completing the record. The disposition list can remain empty when no disposition is recorded. Signature fields capture typed names. Changing a completed record returns it to draft. Downloading an unchanged record from Edit preserves its completion status. Draft PDFs show unanswered checks as OPEN and carry a draft footer on every page.
 
 ## Persistence
 

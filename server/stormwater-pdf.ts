@@ -1,6 +1,7 @@
 import { MtcsReport, reportColors, reportDate } from "./mtcs-pdf";
 
 export interface StormwaterPdfData {
+  draft?: boolean;
   facilityName?: string; kansasPermitNo?: string; dateOfInspection?: string;
   inspectorNames?: string; inspectorTitles?: string;
   weather?: string[]; temp?: string; weatherOther?: string;
@@ -17,10 +18,18 @@ export interface StormwaterPdfData {
 export const STORMWATER_CERTIFICATION = "\u201cI certify under penalty of law that this document and all attachments were prepared under my direction or supervision in accordance with a system designed to assure that qualified personnel properly gathered and evaluated the information submitted. Based on my inquiry of the person or persons who manage the system, or those persons directly responsible for gathering the information, the information submitted is, to the best of my knowledge and belief, true, accurate, and complete. I am aware that there are significant penalties for submitting false information, including the possibility of fine and imprisonment for knowing violations.\u201d";
 
 export function generateStormwaterPDF(data: StormwaterPdfData): Promise<Buffer> {
-  const report = new MtcsReport("Stormwater Comprehensive Site Compliance Evaluation");
+  const report = new MtcsReport("Stormwater Comprehensive Site Compliance Evaluation", data.draft);
   const value = (text?: string) => text?.trim() || "Not recorded";
   const detail = (label: string, text?: string) => text?.trim() ? "\n" + label + ": " + text : "";
   report.header("Stormwater Comprehensive Site Compliance Evaluation", "MTCS  /  ANNUAL STORMWATER EVALUATION");
+  if (data.draft) report.paragraph("DRAFT", true, "#98460b");
+  const controls = (data.controlRows || []).filter(row => row.operating === "no").length;
+  const areas = (data.industrialRows || []).filter(row => row.controlsAdequate === "no").length;
+  report.summary([
+    { label: "Ineffective controls", value: String(controls), caution: controls > 0 },
+    { label: "Areas requiring action", value: String(areas), caution: areas > 0 },
+    { label: "Pollutant evidence", value: data.pollutantEvidence === "yes" ? "Yes" : data.pollutantEvidence === "no" ? "No" : "Unanswered", caution: data.pollutantEvidence === "yes" },
+  ]);
   report.paragraph("Covering the period of July 1 to June 30.", false, reportColors.muted);
   report.paragraph("Submission due to KDHE by October 1 annually", false, reportColors.muted);
 

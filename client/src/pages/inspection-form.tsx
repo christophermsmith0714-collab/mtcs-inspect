@@ -1,711 +1,425 @@
-import { ChecklistSectionNumber, checklistSectionButtonClass, checklistAnswerClass } from "@/components/checklist-style";
-import { useState, useRef } from "react";
-import { useHashLocation } from "wouter/use-hash-location";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "wouter";
+import { format } from "date-fns";
+import {
+  ArrowLeft, ArrowRight, Camera, Check, ChevronDown, ChevronRight, CheckCircle, Flag,
+  Loader2, MessageSquare, Pencil, Save, Trash2,
+} from "lucide-react";
 import Layout from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ChecklistProgress, ChecklistUnavailable, ReportActions, useInspectionQuestions } from "@/components/inspection-report";
 import { useToast } from "@/hooks/use-toast";
-import { useStore } from "@/lib/store";
-import { getTemplate, type Answer, type Question } from "@/lib/data";
-import { Camera, X, CheckCircle, ChevronDown, ChevronUp, Share2, Mail, Save, ArrowLeft, FileDown, Loader2, Pencil } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
-import { tankChecklistComplete } from "@shared/tank";
+import { useStore, type Inspection } from "@/lib/store";
+import { useChecklistDraft, type SiteFields } from "@/hooks/use-checklist-draft";
+import { compressPhoto, summarizeChecklist, type ChecklistItem, type ChecklistSummary } from "@/lib/checklist";
+import { scheduledFacility } from "@/lib/work";
+import type { Answer, Question, Template } from "@/lib/data";
+import { findingRule } from "@shared/findings";
 
-type AnswerState = { answer: "yes" | "no" | "n/a" | ""; comments: string; photos: string[] };
+const panel = "overflow-hidden rounded-xl border border-border bg-card";
+const link = "inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary hover:underline";
+const outline = "min-h-11 rounded-lg border-border bg-card px-3 text-primary hover:bg-accent";
+const numberLabel = (n: number) => String(n).padStart(2, "0");
 
-export default function InspectionFormPage({
-  templateId,
-  inspectionId,
-}: {
+function SiteForm({ initial, onSubmit, busy, creating = false }: {
+  initial: SiteFields;
+  onSubmit: (fields: SiteFields) => void;
+  busy: boolean;
+  creating?: boolean;
+}) {
+  const [values, setValues] = useState<SiteFields>(() => ({
+    facilityName: initial.facilityName, facilityAddress: initial.facilityAddress || "",
+    inspectionName: initial.inspectionName || "", inspectorName: initial.inspectorName,
+    inspectionDate: initial.inspectionDate, generalComments: initial.generalComments || "",
+  }));
+  const input = (key: keyof SiteFields, label: string, maxLength: number, placeholder = "", required = true) =>
+    <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+      {label}
+      <Input
+        className="h-11 min-w-0 bg-card text-base font-normal md:text-base"
+        id={key === "facilityName" ? "facility" : key}
+        data-testid={key === "facilityName" ? "input-facility" : undefined}
+        type={key === "inspectionDate" ? "date" : "text"}
+        value={values[key] || ""} placeholder={placeholder} required={required} maxLength={maxLength}
+        onChange={event => setValues({ ...values, [key]: event.target.value })}
+      />
+    </label>;
+  return <form className="grid min-w-0 gap-4" onSubmit={event => {
+    event.preventDefault();
+    onSubmit({
+      ...values, facilityName: values.facilityName.trim(), inspectorName: values.inspectorName.trim(),
+      inspectionName: values.inspectionName?.trim() ?? "", facilityAddress: values.facilityAddress?.trim() ?? "",
+    });
+  }}>
+    {input("facilityName", "Facility name", 200, "Facility or site")}
+    {input("inspectionName", "Inspection name (optional)", 300, "e.g. December walkthrough", false)}
+    {input("facilityAddress", "Facility address (optional)", 500, "Street, city, state", false)}
+    <div className="grid gap-4 sm:grid-cols-2">
+      {input("inspectorName", "Inspector", 100)}
+      {input("inspectionDate", "Inspection date", 10)}
+    </div>
+    <label className="grid gap-1.5 text-sm font-medium">
+      General comments (optional)
+      <Textarea id="comments" rows={3} maxLength={5000} value={values.generalComments || ""}
+        className="bg-card text-base font-normal md:text-base" placeholder="Site conditions, weather or other notes"
+        onChange={e => setValues({ ...values, generalComments: e.target.value })}/>
+    </label>
+    <Button data-testid={creating ? "button-start" : "button-details-save"} className="min-h-12 rounded-lg" disabled={
+      busy || !values.facilityName.trim() || !values.inspectorName.trim() || !values.inspectionDate
+    }>{busy && <Loader2 className="animate-spin"/>}{creating ? "Start inspection" : "Save details"}<ArrowRight /></Button>
+  </form>;
+}
+
+function NewChecklist({ template }: { template: Template }) {
+  const { currentUser, saveInspection } = useStore();
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const [creating, setCreating] = useState(false);
+  const create = async (fields: SiteFields) => {
+    if (!currentUser || creating) return;
+    setCreating(true);
+    try {
+      const saved = await saveInspection({
+        ...fields, userId: currentUser.id, templateId: template.id, answers: [], status: "in_progress",
+      });
+      navigate("/inspection/" + saved.id + "/edit", { replace: true });
+    } catch {
+      toast({ title: "Could not start inspection", description: "Check device storage and try again.", variant: "destructive" });
+      setCreating(false);
+    }
+  };
+  return <div className="mx-auto max-w-xl space-y-4 pb-6">
+    <button className={link} disabled={creating} onClick={() => navigate("/dashboard")}><ArrowLeft size={16}/> My inspections</button>
+    <div><h1 className="text-2xl font-bold tracking-tight">New inspection</h1><p className="mt-1 text-muted-foreground">{template.name}</p></div>
+    <div className={panel + " p-5"}>
+      <SiteForm creating initial={{
+        facilityName: scheduledFacility(template.id), facilityAddress: "", inspectionName: "",
+        inspectionDate: format(new Date(), "yyyy-MM-dd"), inspectorName: currentUser?.name ?? "", generalComments: "",
+      }} onSubmit={create} busy={creating}/>
+    </div>
+  </div>;
+}
+
+function QuestionRow({ item, type, onChange, photoBusy, onPhoto }: {
+  item: ChecklistItem;
+  type: string;
+  onChange: (patch: Partial<Omit<Answer, "questionId">>) => void;
+  photoBusy: boolean;
+  onPhoto: (files: File[]) => void;
+}) {
+  const { question, response, finding, number } = item;
+  const [note, setNote] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
+  const rule = findingRule(question, type);
+  const neutral = rule === "neutral";
+  const open = note || finding || !!response.comments;
+  const label = "question-" + question.id;
+  return <article id={label} data-testid={label} className="scroll-mt-24 space-y-3 p-4 sm:p-5">
+    <p id={label + "-text"} className="flex items-start gap-3 text-base font-medium leading-snug">
+      <span className="mt-0.5 shrink-0 text-sm tabular-nums text-muted-foreground">{numberLabel(number)}</span>{question.questionText}
+    </p>
+    <div className="flex items-center gap-1.5 sm:gap-2">
+      <div role="group" aria-labelledby={label + "-text"} className="flex min-w-0 flex-1 gap-1.5 sm:gap-2">
+        {(["yes", "no"] as const).map(option => {
+          const selected = option === response.answer;
+          const color = !selected ? "border-input hover:bg-accent" :
+            neutral ? "border-primary bg-accent text-primary" :
+            finding ? "border-amber-700 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100" :
+            "border-emerald-700 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-100";
+          return <button key={option} aria-pressed={selected} data-testid={"answer-" + question.id + "-" + option}
+            className={"inline-flex min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border text-base font-semibold " + color}
+            onClick={() => onChange({ answer: selected ? "" : option })}>
+            {selected && (finding ? <Flag size={15}/> : <Check size={15}/>)}{option === "yes" ? "Yes" : "No"}
+          </button>;
+        })}
+      </div>
+      <Button variant="outline" className={outline + " w-11 shrink-0 px-0 text-muted-foreground sm:w-auto sm:px-3"}
+        aria-label={"Add note to item " + number} aria-expanded={open}
+        onClick={() => { setNote(true); requestAnimationFrame(() => noteInput.current?.focus()); }}>
+        <MessageSquare/><span className="hidden sm:inline">Note</span>
+      </Button>
+      <Button variant="outline" className={outline + " w-11 shrink-0 px-0 text-muted-foreground sm:w-auto sm:px-3"}
+        disabled={photoBusy || response.photos.length >= 10} aria-label={"Add photo to item " + number}
+        onClick={() => fileInput.current?.click()}><Camera/><span className="hidden sm:inline">Photo</span>
+      </Button>
+      <input ref={fileInput} type="file" accept="image/*" multiple hidden aria-label={"Select photos for item " + number}
+        onChange={e => { onPhoto(Array.from(e.target.files || [])); e.target.value = ""; }}/>
+    </div>
+    {open && <div className="space-y-2">
+      {finding && <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+        <Flag size={14}/> Needs follow-up
+      </span>}
+      <Textarea ref={noteInput} aria-label={"Item " + number + " note"} data-testid={"comments-" + question.id}
+        className="min-h-16 bg-card text-base md:text-base" rows={2} maxLength={2000}
+        value={response.comments} placeholder={finding ? "Describe the finding and location" : "Add a note"}
+        onChange={e => onChange({ comments: e.target.value })}/>
+    </div>}
+    {!!response.photos.length && <div className="flex flex-wrap gap-3">
+      {response.photos.map((src, i) => (
+        <div key={i} className="grid justify-items-center">
+          <img src={src} alt={"Item " + number + ", photo " + (i + 1)} className="h-24 w-24 rounded-lg object-cover"/>
+          <button className="flex min-h-11 items-center gap-1.5 text-sm text-destructive"
+            disabled={photoBusy} aria-label={"Remove photo " + (i + 1) + " from item " + number}
+            onClick={() => onChange({ photos: response.photos.filter((_, index) => index !== i) })}>
+            <Trash2 size={15}/>Remove
+          </button>
+        </div>
+      ))}
+    </div>}
+  </article>;
+}
+
+function ReviewChecklist({ summary, template, record, jump, complete, busy }: {
+  summary: ChecklistSummary;
+  template: Template;
+  record: Inspection;
+  jump: (item: ChecklistItem) => void;
+  complete: () => void;
+  busy: boolean;
+}) {
+  const [acknowledged, setAcknowledged] = useState(false);
+  const done = record.status === "completed";
+  const first = summary.missing[0];
+  const linkToItem = ({ question, response, number, ...rest }: ChecklistItem) =>
+    <button key={question.id} onClick={() => jump({ question, response, number, ...rest })}
+      className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-accent">
+      <span className="grid min-w-0 gap-1">
+        <span className="font-medium">{numberLabel(number)} &nbsp; {question.questionText}</span>
+        <span className="whitespace-pre-wrap text-sm text-muted-foreground">
+          {response.answer.toUpperCase() || "No response"}
+          {response.comments && " · " + response.comments}
+          {!!response.photos.length && " · " + response.photos.length + (response.photos.length === 1 ? " photo" : " photos")}
+        </span>
+      </span>
+      <ChevronRight size={18} className="shrink-0 text-primary"/>
+    </button>;
+  return <div className="space-y-5">
+    {!!summary.findings.length && <div className="space-y-2">
+      <h2 className="text-base font-semibold">Findings to review</h2>
+      <div className={panel + " divide-y divide-border"}>{summary.findings.map(linkToItem)}</div>
+    </div>}
+    {!!summary.omittedEvidence.length && <div role="alert" className="space-y-2">
+      <h2 className="text-base font-semibold">Notes or photos without a Yes or No response</h2>
+      <p className="text-sm text-muted-foreground">Review each item before completing the inspection. Select an answer or move the information to an included item.</p>
+      <div className={panel + " divide-y divide-border"}>{summary.omittedEvidence.map(linkToItem)}</div>
+    </div>}
+    {first && <div className={panel + " space-y-2 p-4"}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2 className="font-semibold">{summary.missing.length} {template.type === "tank" ? "not checked" : "unanswered"}</h2>
+        <button className={link} onClick={() => jump(first)}>Go to first unanswered <ArrowRight size={16}/></button>
+      </div>
+      <p className="text-sm text-muted-foreground">{template.type === "tank" ? "Every tank item needs a Yes or No response for completion." :
+        !summary.answered ? "Answer at least one item to complete this inspection." : "Only items with a Yes or No response appear in the report."}</p>
+      {summary.canComplete && !done && <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)}/>
+        I reviewed the unanswered items and want to omit them from the final report.
+      </label>}
+    </div>}
+    {!!record.generalComments && <div className={panel + " space-y-1 p-4"}><h2 className="font-semibold">General comments</h2>
+      <p className="whitespace-pre-wrap text-sm">{record.generalComments}</p>
+    </div>}
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <ReportActions record={record} template={template} summary={summary} disabled={busy}/>
+      {!done && <Button className="min-h-11 rounded-lg" data-testid="button-complete" disabled={busy || !summary.canComplete || (!!first && !acknowledged)} onClick={complete}>
+        {busy ? <Loader2 className="animate-spin"/> : <Check/>} Complete inspection
+      </Button>}
+    </div>
+  </div>;
+}
+
+function ChecklistEditor({ initial, template, questions }: {
+  initial: Inspection;
+  template: Template;
+  questions: Question[];
+}) {
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const { isPending, offline, resolveInspectionId } = useStore();
+  const { record, state, flush, finish, update, changeResponse } = useChecklistDraft(initial);
+  const [section, setSection] = useState(0);
+  const [review, setReview] = useState(false);
+  const [details, setDetails] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const summary = summarizeChecklist(questions, record.answers, template.type);
+  const active = summary.sections[section] ?? summary.sections[0];
+  const completed = record.status === "completed";
+  const pending = isPending(record.id);
+
+  useEffect(() => {
+    if (!photoBusy) return;
+    const prevent = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", prevent);
+    return () => window.removeEventListener("beforeunload", prevent);
+  }, [photoBusy]);
+
+  const scroll = (item?: ChecklistItem) => requestAnimationFrame(() => {
+    const element = item ? document.getElementById("question-" + item.question.id) : top.current;
+    element?.scrollIntoView({ block: "start" });
+    if (item) element?.querySelector("button")?.focus({ preventScroll: true });
+  });
+
+  const changeSection = (index: number, item?: ChecklistItem) => {
+    setSection(index);
+    setReview(false);
+    scroll(item);
+  };
+
+  const addPhotos = async (item: ChecklistItem, files: File[]) => {
+    if (photoBusy || !files.length) return;
+    const photos = [...item.response.photos];
+    const available = 10 - photos.length;
+    if (files.length > available) toast({ title: "10 photos per item", description: "Only the first " + available + " selected photos will be added." });
+    setPhotoBusy(true);
+    try {
+      for (const file of files.slice(0, available)) {
+        try {
+          photos.push(await compressPhoto(file));
+          changeResponse(item.question.id, { photos: [...photos] });
+        } catch {
+          toast({ title: "Could not add " + file.name, description: "Try a smaller JPEG or PNG image.", variant: "destructive" });
+        }
+      }
+    } finally { setPhotoBusy(false); }
+  };
+
+  const action = async (mode: "save" | "review" | "finish" | "leave") => {
+    if (photoBusy || busy) return;
+    setBusy(true);
+    try {
+      if (mode === "finish") {
+        const saved = await finish();
+        toast({ title: "Inspection completed", description: offline ? "Saved on this device. It will sync when online." : undefined });
+        navigate("/inspection/" + resolveInspectionId(saved.id), { replace: true });
+      } else {
+        await flush();
+        if (mode === "leave") navigate("/dashboard");
+        if (mode === "review") { setReview(true); scroll(); }
+        if (mode === "save") toast({ title: "Draft saved", description: isPending(record.id) ? "Saved on this device. Sync pending." : undefined });
+      }
+    } catch {
+      toast({ title: "Save failed", description: "Keep this screen open. Check device storage and retry.", variant: "destructive" });
+    } finally { setBusy(false); }
+  };
+  const savedLabel = photoBusy ? "Preparing photos…" : state === "pending" ? "Saving…" :
+    state === "failed" ? "Save failed" : pending ? "Saved on device" : "Saved";
+  const reviewButton = <Button className="min-h-11 rounded-lg px-3" data-testid="button-review" disabled={photoBusy || busy}
+    onClick={() => action("review")}>Review report <ArrowRight /></Button>;
+  const editDetails = <button className={link} onClick={() => setDetails(true)} disabled={busy || photoBusy}>
+    <Pencil size={14}/> Details
+  </button>;
+  return <div ref={top} className="mx-auto max-w-6xl scroll-mt-24 space-y-4 pb-6 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-x-2">
+      <button className={link} onClick={() => action("leave")} disabled={busy || photoBusy}>
+        <ArrowLeft size={16}/> My inspections
+      </button>
+      {state === "failed" ?
+        <button role="alert" className="min-h-11 text-sm font-medium text-destructive" onClick={() => action("save")}>Save failed · Retry</button> :
+        <span role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          {state === "pending" || photoBusy ? <Loader2 size={16} className="animate-spin"/> :
+            pending ? <Save size={16}/> : <CheckCircle size={16}/>}
+          {savedLabel}
+        </span>}
+    </div>
+    {review && <div className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-2xl font-bold tracking-tight">Review report</h1>
+      <Button variant="outline" className={outline} onClick={() => setReview(false)} disabled={busy}><Pencil/> Edit inspection</Button>
+    </div>}
+    <div className={review ? panel + " space-y-4 p-4 md:p-5" : "space-y-3"}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div>
+          {review ? <h2 className="text-xl font-semibold">{record.facilityName}</h2> :
+            <h1 className="text-2xl font-bold tracking-tight">{record.facilityName}</h1>}
+          <p className="mt-0.5 text-sm text-muted-foreground">{template.name}</p>
+        </div>
+        {review ? <span className={"rounded-md px-2 py-1 text-xs font-semibold " + (completed ? "status-completed" : "status-in_progress")}>
+          {completed ? "Completed" : "Draft report"}</span> : reviewButton}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+        {record.inspectionName && record.inspectionName !== template.name && <span className="font-medium text-foreground">{record.inspectionName}</span>}
+        <span>{record.inspectorName}</span><span>{new Date(record.inspectionDate + "T12:00:00").toLocaleDateString("en-US", { dateStyle: "medium" })}</span>
+        {!review && editDetails}
+      </div>
+      <ChecklistProgress summary={summary}/>
+    </div>
+    <Dialog open={details} onOpenChange={setDetails}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto rounded-xl bg-card">
+        <DialogTitle>Inspection details</DialogTitle>
+        <DialogDescription>{template.name}</DialogDescription>
+        <SiteForm initial={record} busy={busy} onSubmit={fields => {
+          if (Object.entries(fields).some(([key, value]) => (record[key as keyof SiteFields] ?? "") !== value)) update(fields);
+          setDetails(false);
+        }}/>
+      </DialogContent>
+    </Dialog>
+    {review ? <ReviewChecklist summary={summary} template={template} record={record} busy={busy}
+      jump={item => changeSection(summary.sections.findIndex(s => s.name === item.question.section), item)}
+      complete={() => action("finish")}/> : <>
+      {completed && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        This inspection is complete. Changing a response or detail will reopen it as a draft.
+      </p>}
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_235px]">
+        <div className="min-w-0 space-y-4">
+          <section className={panel}>
+            <div className="relative flex min-h-12 items-center gap-3 bg-blue-50 px-4 py-3 text-primary focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary dark:bg-blue-950/40 md:px-5">
+              <h2 className="min-w-0 flex-1 text-sm font-semibold sm:text-base">{numberLabel(section + 1)} &nbsp; {active.name}</h2>
+              <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums">{active.answered}/{active.rows.length}</span>
+              {summary.sections.length > 1 && <>
+                <ChevronDown size={18} className="shrink-0 lg:hidden"/>
+                <select value={section} aria-label="Inspection section" onChange={e => changeSection(Number(e.target.value))}
+                  className="absolute inset-0 h-full w-full cursor-pointer text-base opacity-0 lg:hidden">
+                  {summary.sections.map((s, index) => <option key={s.name} value={index}>
+                    {numberLabel(index + 1)} · {s.name} ({s.answered}/{s.rows.length})
+                  </option>)}
+                </select>
+              </>}
+            </div>
+            <div className="divide-y divide-border">
+              {active.rows.map(item => <QuestionRow key={item.question.id} item={item} type={template.type}
+                onChange={patch => changeResponse(item.question.id, patch)} photoBusy={photoBusy}
+                onPhoto={files => addPhotos(item, files)}/>)}
+            </div>
+          </section>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!completed && <Button className={outline} variant="outline" data-testid="button-save" disabled={busy || photoBusy} onClick={() => action("save")}>
+              <Save/> Save draft
+            </Button>}
+            {section < summary.sections.length - 1 ? <Button className="min-h-11 rounded-lg px-3" onClick={() => changeSection(section + 1)}>
+              Next section <ArrowRight/>
+            </Button> : reviewButton}
+          </div>
+        </div>
+        <nav className={panel + " sticky top-3 hidden max-h-[80dvh] overflow-y-auto p-2 lg:block"} aria-label="Checklist sections">
+          {summary.sections.map((s, index) => <button key={s.name} aria-current={section === index ? "step" : undefined}
+            onClick={() => changeSection(index)}
+            className={"flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium hover:bg-accent " +
+              (section === index ? "bg-blue-50 text-primary dark:bg-blue-950/40" : "text-muted-foreground")}>
+            <span>{s.name}</span><span className="shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums">{s.answered}/{s.rows.length}</span>
+          </button>)}
+        </nav>
+      </div>
+    </>}
+  </div>;
+}
+
+export default function InspectionFormPage({ templateId, inspectionId }: {
   templateId: number | null;
   inspectionId: number | null;
 }) {
-  const [, navigate] = useHashLocation();
-  const { toast } = useToast();
-  const { currentUser, authReady, addInspection, updateInspection, saveAnswers, getInspection } = useStore();
-  const accountEmail = currentUser?.email?.trim() ?? "";
-
-  // Load existing if editing
-  const existing = inspectionId ? getInspection(inspectionId) : null;
-  const resolvedTemplateId = templateId ?? existing?.templateId ?? 1;
-  const template = getTemplate(resolvedTemplateId);
-  const isTank = template?.type === "tank";
-
-  // Fetch questions from API — wait for authReady so token is guaranteed set
-  const { data: questions = [], isLoading: questionsLoading, error: questionsError } = useQuery<Question[]>({
-    queryKey: [`/api/templates/${resolvedTemplateId}/questions`],
-    queryFn: async () => {
-      const res = await apiRequest("GET", `/api/templates/${resolvedTemplateId}/questions`);
-      if (!res.ok) throw new Error(`${res.status}`);
-      return res.json();
-    },
-    staleTime: 0,
-    retry: 1,
-    enabled: !!currentUser && authReady,
-  });
-  const sections = [...new Set(questions.map((q: Question) => q.section))];
-
-  // Form state
-  const [facility, setFacility] = useState(existing?.facilityName ?? "");
-  const [address, setAddress] = useState(existing?.facilityAddress ?? "");
-  const [inspector, setInspector] = useState(existing?.inspectorName ?? (currentUser?.name ?? ""));
-  const [date, setDate] = useState(existing?.inspectionDate ?? new Date().toISOString().split("T")[0]);
-  const [generalComments, setGeneralComments] = useState(existing?.generalComments ?? "");
-  const [inspectionName, setInspectionName] = useState((existing as any)?.inspectionName ?? "");
-  const [headerDone, setHeaderDone] = useState(!!existing);
-  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
-  const [generatingPdf, setGeneratingPdf] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [reportReady, setReportReady] = useState(false);
-  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
-  const [pdfFilename, setPdfFilename] = useState("");
-  const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [emailTo, setEmailTo] = useState("");
-  const [emailCc, setEmailCc] = useState("");
-  const [emailMessage, setEmailMessage] = useState("");
-  const [sendingEmail, setSendingEmail] = useState(false);
-  const [lastPayload, setLastPayload] = useState<any>(null);
-  const [inspId, setInspId] = useState<number | null>(inspectionId);
-  const fileInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
-
-  // Edit details modal state
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [tmpName, setTmpName] = useState("");
-  const [tmpFacility, setTmpFacility] = useState("");
-  const [tmpAddress, setTmpAddress] = useState("");
-  const [tmpInspector, setTmpInspector] = useState("");
-  const [tmpDate, setTmpDate] = useState("");
-  const openDetailsModal = () => { setTmpName(inspectionName); setTmpFacility(facility); setTmpAddress(address); setTmpInspector(inspector); setTmpDate(date); setDetailsOpen(true); };
-  const saveDetails = () => { setInspectionName(tmpName); setFacility(tmpFacility); setAddress(tmpAddress); setInspector(tmpInspector); setDate(tmpDate); setDetailsOpen(false); };
-
-  // Answers state
-  const initAnswers: Record<number, AnswerState> = {};
-  if (existing?.answers) {
-    existing.answers.forEach(a => {
-      initAnswers[a.questionId] = { answer: a.answer as any, comments: a.comments, photos: a.photos };
-    });
+  const { templates, getInspection } = useStore();
+  const existing = inspectionId !== null ? getInspection(inspectionId) : undefined;
+  const template = templates.find(t => t.id === (existing?.templateId ?? templateId));
+  const { data: questions, isLoading } = useInspectionQuestions(template?.id);
+  if (!template || !questions?.length || (inspectionId !== null && !existing)) {
+    return <Layout><ChecklistUnavailable loading={isLoading || !templates.length}/></Layout>;
   }
-  const [answers, setAnswers] = useState<Record<number, AnswerState>>(initAnswers);
-
-  const setAnswer = (qId: number, field: keyof AnswerState, value: any) => {
-    setAnswers(prev => ({ ...prev, [qId]: { ...(prev[qId] || { answer: "", comments: "", photos: [] }), [field]: value } }));
-  };
-
-  const resizePhoto = (file: File): Promise<string> =>
-    new Promise(resolve => {
-      const img = new Image();
-      const objectUrl = URL.createObjectURL(file);
-      img.onload = () => {
-        const MAX = 600; // smaller max dimension
-        let { width, height } = img;
-        if (width > MAX || height > MAX) {
-          if (width > height) { height = Math.round(height * MAX / width); width = MAX; }
-          else { width = Math.round(width * MAX / height); height = MAX; }
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width; canvas.height = height;
-        canvas.getContext("2d")!.drawImage(img, 0, 0, width, height);
-        URL.revokeObjectURL(objectUrl);
-        resolve(canvas.toDataURL("image/jpeg", 0.55)); // 55% quality — ~20-30KB per photo
-      };
-      img.src = objectUrl;
-    });
-
-  const handlePhoto = (qId: number, e: React.ChangeEvent<HTMLInputElement>) => {
-    Array.from(e.target.files || []).forEach(async file => {
-      const resized = await resizePhoto(file);
-      setAnswers(prev => {
-        const cur = prev[qId] || { answer: "", comments: "", photos: [] };
-        return { ...prev, [qId]: { ...cur, photos: [...cur.photos, resized] } };
-      });
-    });
-    e.target.value = "";
-  };
-
-  const removePhoto = (qId: number, idx: number) => {
-    setAnswers(prev => {
-      const cur = prev[qId] || { answer: "", comments: "", photos: [] };
-      return { ...prev, [qId]: { ...cur, photos: cur.photos.filter((_, i) => i !== idx) } };
-    });
-  };
-
-  const toggleSection = (s: string) => {
-    setCollapsedSections(prev => { const n = new Set(prev); n.has(s) ? n.delete(s) : n.add(s); return n; });
-  };
-
-  const buildAnswerArray = (): Answer[] =>
-    questions.map(q => {
-      const a = answers[q.id] || { answer: "", comments: "", photos: [] };
-      return { questionId: q.id, answer: a.answer, comments: a.comments, photos: a.photos };
-    });
-
-  // Returns the DB inspection ID (creates or updates in DB)
-  const ensureInspection = async (): Promise<number> => {
-    if (inspId) {
-      await updateInspection(inspId, {
-        facilityName: facility,
-        facilityAddress: address,
-        inspectorName: inspector,
-        inspectionDate: date,
-        generalComments,
-        ...(isTank ? { status: "in_progress", completedAt: null } : {}),
-        inspectionName: inspectionName.trim() || undefined,
-      } as any);
-      return inspId;
-    }
-    const insp = await addInspection({
-      userId: currentUser!.id,
-      templateId: resolvedTemplateId,
-      facilityName: facility,
-      facilityAddress: address,
-      inspectorName: inspector,
-      inspectionDate: date,
-      status: "in_progress",
-      generalComments,
-      inspectionName: inspectionName.trim() || undefined,
-    } as any);
-    setInspId(insp.id);
-    return insp.id;
-  };
-
-  const handleSave = async () => {
-    if (!facility.trim()) { toast({ title: "Facility name required", variant: "destructive" }); return; }
-    setSaving(true);
-    try {
-      const id = await ensureInspection();
-      await saveAnswers(id, buildAnswerArray());
-      toast({ title: "Progress saved" });
-    } catch (err) {
-      toast({ title: "Save failed", description: "Could not save to server", variant: "destructive" });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleGenerateReport = async () => {
-    if (!facility.trim()) { toast({ title: "Facility name required", variant: "destructive" }); return; }
-    setGeneratingPdf(true);
-    try {
-      const id = await ensureInspection();
-      const allAnswers = buildAnswerArray();
-      await saveAnswers(id, allAnswers);
-
-      const payload = buildPayload();
-
-      // Use AbortController with 3-minute timeout for large reports with many photos
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 180000);
-      let result: any;
-      try {
-        const token = sessionStorage.getItem("mtcs_auth_token");
-        const r = await fetch("/api/generate-pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-        result = await r.json();
-      } finally {
-        clearTimeout(timer);
-      }
-
-      if (result.pdf) {
-        await updateInspection(id, isTank && !tankChecklistComplete(questions, allAnswers)
-          ? { status: "in_progress", completedAt: null }
-          : { status: "completed", completedAt: new Date().toISOString() });
-        const bytes = Uint8Array.from(atob(result.pdf), c => c.charCodeAt(0));
-        const blob = new Blob([bytes], { type: "application/pdf" });
-        const filename = `InspectionReport_${facility.replace(/\s+/g, "_")}${isTank ? "_Tank" : ""}_${date}.pdf`;
-
-        // Set state first so modal renders
-        setPdfBlob(blob);
-        setPdfFilename(filename);
-        setLastPayload(payload);
-        setReportReady(true);
-
-        // Auto-download after a short delay so state updates first
-        setTimeout(() => {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url; a.download = filename;
-          document.body.appendChild(a); a.click();
-          document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-        }, 100);
-      } else { throw new Error(result.error || "PDF generation failed"); }
-    } catch (err) {
-      console.error("PDF generation failed:", err);
-      toast({ title: "Could not generate report", description: "Please try again.", variant: "destructive" });
-    } finally {
-      setGeneratingPdf(false);
-    }
-  };
-
-  const handleShare = async () => {
-    if (!pdfBlob) return;
-    const file = new File([pdfBlob], pdfFilename, { type: "application/pdf" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: pdfFilename }); } catch {}
-    } else {
-      // Fallback: re-download
-      const url = URL.createObjectURL(pdfBlob);
-      const a = document.createElement("a");
-      a.href = url; a.download = pdfFilename;
-      document.body.appendChild(a); a.click();
-      document.body.removeChild(a); URL.revokeObjectURL(url);
-    }
-  };
-
-  const buildPayload = (sendTo = "", message = "") => ({
-    facility, address, inspector, date, generalComments,
-    inspectionName: inspectionName.trim() || template?.name || "Inspection Report",
-    templateName: template?.name ?? "Inspection Report",
-    templateType: template?.type ?? "spcc",
-    questions: questions.map(q => ({ id: q.id, questionText: q.questionText, section: q.section, recommendResponse: q.recommendResponse ?? "" })),
-    answers: questions.map(q => ({
-      questionId: q.id,
-      answer: answers[q.id]?.answer ?? "",
-      comments: answers[q.id]?.comments ?? "",
-      photos: answers[q.id]?.photos ?? [],
-    })),
-    clientName: currentUser?.name ?? "",
-    clientEmail: currentUser?.email ?? "",
-    sendToEmail: sendTo,
-    emailCc: emailCc.trim() || undefined,
-    emailMessage: message,
-    completedAt: new Date().toISOString(),
-    mtcsContact: "info@midwest-training.com",
-  });
-
-  const handleSendEmail = async () => {
-    if (!emailTo.trim()) return;
-    setSendingEmail(true);
-    try {
-      const id = await ensureInspection();
-      await saveAnswers(id, buildAnswerArray());
-      const token = sessionStorage.getItem("mtcs_auth_token");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 180000);
-      let result: any;
-      try {
-        const r = await fetch("/api/generate-pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
-          body: JSON.stringify(buildPayload(emailTo.trim(), emailMessage.trim())),
-          signal: controller.signal,
-        });
-        result = await r.json();
-      } finally { clearTimeout(timer); }
-      if (result.emailSent) {
-        await updateInspection(id, isTank && !tankChecklistComplete(questions, buildAnswerArray())
-          ? { status: "in_progress", completedAt: null }
-          : { status: "completed", completedAt: new Date().toISOString() });
-        toast({ title: "Report sent", description: `Emailed to ${emailTo}` });
-        setEmailModalOpen(false);
-        setEmailTo(""); setEmailCc(""); setEmailMessage("");
-        // Also store the blob if we got one back
-        if (result.pdf) {
-          const bytes = Uint8Array.from(atob(result.pdf), c => c.charCodeAt(0));
-          setPdfBlob(new Blob([bytes], { type: "application/pdf" }));
-          setPdfFilename(`InspectionReport_${facility.replace(/\s+/g, "_")}${isTank ? "_Tank" : ""}_${date}.pdf`);
-        }
-      } else {
-        toast({ title: "Email failed", description: result.emailError || "Try again", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Email failed", variant: "destructive" });
-    } finally {
-      setSendingEmail(false);
-    }
-  };
-
-  const handlePreviewPdf = () => {
-    if (!pdfBlob) return;
-    const url = URL.createObjectURL(pdfBlob);
-    window.open(url, "_blank");
-  };
-
-  const answeredCount = questions.filter(q => answers[q.id]?.answer).length;
-  const isTankDraft = isTank && !tankChecklistComplete(questions, buildAnswerArray());
-  const skippedCount = questions.length - answeredCount;
-  const progress = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
-
-  // ── Loading / error states ──────────────────────────────────────────────────────
-
-  // Wait for auth restore (sessionStorage) + token validation + questions fetch
-  if (!authReady || !currentUser || questionsLoading) {
-    return (
-      <Layout title="Loading...">
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="w-6 h-6 animate-spin text-primary mr-2" />
-          <span className="text-muted-foreground">Loading inspection questions...</span>
-        </div>
-      </Layout>
-    );
-  }
-
-  // Only show the empty/error state after loading has fully finished (not during)
-  if (!questionsLoading && (questionsError || questions.length === 0)) {
-    return (
-      <Layout title="Error">
-        <div className="flex flex-col items-center justify-center py-20 gap-4">
-          <p className="text-muted-foreground">
-            {questionsError ? "Could not load inspection questions. Please try again." : "No questions found for this template. Please contact your administrator."}
-          </p>
-          <Button onClick={() => navigate("/dashboard")}>Back to Dashboard</Button>
-        </div>
-      </Layout>
-    );
-  }
-
-  // ── Header form (step 1) ──────────────────────────────────────────────────
-  if (!headerDone) {
-    return (
-      <Layout title={template?.name ?? "New Inspection"}>
-        <div className="max-w-lg mx-auto">
-          <Card className="shadow-sm">
-            <CardContent className="pt-6 pb-6 space-y-4">
-              <div>
-                <h2 className="text-base font-semibold mb-1">Inspection Details</h2>
-                <p className="text-sm text-muted-foreground">Fill in the facility information before starting.</p>
-              </div>
-              <div>
-                <Label htmlFor="inspectionName">Inspection Name *</Label>
-                <Input id="inspectionName" placeholder={isTank ? "e.g. Tank 1 - Integrity Report Companion" : "e.g. KCAC Monthly SPCC - May 2026"} value={inspectionName}
-                  onChange={e => setInspectionName(e.target.value)} className="mt-1" />
-              </div>
-              <div>
-                <Label htmlFor="facility">Facility Name *</Label>
-                <Input id="facility" data-testid="input-facility" placeholder="Acme Ready Mix, LLC" value={facility}
-                  onChange={e => setFacility(e.target.value)} className="mt-1" />
-              </div>
-              <div>
-                <Label htmlFor="address">Facility Address</Label>
-                <Input id="address" placeholder="123 Industrial Dr, City, State" value={address}
-                  onChange={e => setAddress(e.target.value)} className="mt-1" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="inspector">Inspector Name *</Label>
-                  <Input id="inspector" value={inspector} onChange={e => setInspector(e.target.value)} className="mt-1" />
-                </div>
-                <div>
-                  <Label htmlFor="date">Inspection Date *</Label>
-                  <Input id="date" type="date" value={date} onChange={e => setDate(e.target.value)} className="mt-1" />
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="comments">General Comments</Label>
-                <Textarea id="comments" placeholder="Overall site condition, weather, notes..." value={generalComments}
-                  onChange={e => setGeneralComments(e.target.value)} className="mt-1 resize-none" rows={3} />
-              </div>
-              <Button
-                className="w-full"
-                data-testid="button-start"
-                disabled={!inspectionName.trim() || !facility.trim() || !inspector.trim() || !date}
-                onClick={() => setHeaderDone(true)}
-              >
-                Start Inspection
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </Layout>
-    );
-  }
-
-  // ── Questions ─────────────────────────────────────────────────────────────
-  return (
-    <Layout title={template?.name ?? "Inspection"}>
-      {/* Progress bar */}
-      <div className="mb-4">
-        <div className="flex items-center justify-between text-xs text-muted-foreground mb-1.5">
-          <span>{answeredCount} of {questions.length} answered{skippedCount > 0 ? ` · ${skippedCount} ${isTank ? "not checked" : "skipped"}` : ""}</span>
-          <span>{progress}%</span>
-        </div>
-        <div className="h-2 bg-muted rounded-full overflow-hidden">
-          <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${progress}%` }} />
-        </div>
-      </div>
-
-      {/* Facility info summary */}
-      <Card className="shadow-sm mb-4">
-        <CardContent className="py-3 px-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm min-w-0">
-              <span className="font-medium">{inspectionName || facility || "Inspection"}</span>
-              {facility && inspectionName && <span className="text-muted-foreground ml-1.5 text-xs">· {facility}</span>}
-              {address && <span className="text-muted-foreground ml-1.5 text-xs hidden sm:inline">· {address}</span>}
-            </div>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground flex-shrink-0">
-              <span className="hidden sm:inline">{inspector}</span>
-              <span className="hidden sm:inline">·</span>
-              <span>{new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
-              <button onClick={openDetailsModal} className="flex items-center gap-1 text-primary hover:text-primary/80 font-medium ml-1">
-                <Pencil className="w-3 h-3" /> Edit
-              </button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Edit details modal */}
-      {detailsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(0,0,0,0.5)" }} onClick={e => { if (e.target === e.currentTarget) setDetailsOpen(false); }}>
-          <div className="bg-background rounded-xl shadow-2xl w-full max-w-sm border border-border p-5">
-            <h2 className="font-semibold text-base mb-4">Edit Inspection Details</h2>
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Inspection Name</label>
-                <input type="text" value={tmpName} onChange={e => setTmpName(e.target.value)} placeholder="e.g. KCAC Monthly SPCC - June 2026" className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Facility / Location</label>
-                <input type="text" value={tmpFacility} onChange={e => setTmpFacility(e.target.value)} placeholder="Facility name" className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Address</label>
-                <input type="text" value={tmpAddress} onChange={e => setTmpAddress(e.target.value)} placeholder="123 Main St, City, KS" className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Inspector</label>
-                <input type="text" value={tmpInspector} onChange={e => setTmpInspector(e.target.value)} placeholder="Inspector name" className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Date</label>
-                <input type="date" value={tmpDate} onChange={e => setTmpDate(e.target.value)} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-              </div>
-            </div>
-            <div className="flex gap-3 mt-5">
-              <Button variant="outline" className="flex-1" onClick={() => setDetailsOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={saveDetails}>Save</Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Sections */}
-      <p className="mb-4 text-sm text-muted-foreground">Only answered questions appear in the PDF. Unanswered questions and empty sections are omitted. Comments and photos are optional.</p>
-      <div className="space-y-3 pb-24">
-        {sections.map((section, sectionIndex) => {
-          const sectionQs = questions.filter(q => q.section === section);
-          const collapsed = collapsedSections.has(section);
-          const sectionAnswered = sectionQs.filter(q => answers[q.id]?.answer).length;
-          const allDone = sectionAnswered === sectionQs.length;
-
-          return (
-            <Card key={section} className="shadow-sm overflow-hidden">
-              <button type="button" onClick={() => toggleSection(section)}
-                className={`w-full flex items-center justify-between px-4 py-3 transition-colors border-b border-border ${checklistSectionButtonClass}`}>
-                <div className="flex items-center gap-2">
-                  <ChecklistSectionNumber number={sectionIndex + 1} />
-                  {allDone && <CheckCircle className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0" />}
-                  <span className="font-semibold text-sm">{section}</span>
-                  <Badge variant="outline" className="text-xs">{sectionAnswered}/{sectionQs.length}</Badge>
-                </div>
-                {collapsed ? <ChevronDown className="w-4 h-4 text-muted-foreground" /> : <ChevronUp className="w-4 h-4 text-muted-foreground" />}
-              </button>
-
-              {!collapsed && (
-                <div className="divide-y divide-border">
-                  {sectionQs.map(q => {
-                    const a = answers[q.id] || { answer: "", comments: "", photos: [] };
-                    return (
-                      <div key={q.id} className="p-4" data-testid={`question-${q.id}`}>
-                        <div className="flex items-start gap-2 mb-3">
-                          <span className="text-xs font-bold text-muted-foreground bg-muted rounded px-1.5 py-0.5 mt-0.5 flex-shrink-0">{questions.indexOf(q) + 1}</span>
-                          <p className="text-sm leading-relaxed">{q.questionText}</p>
-                        </div>
-
-                        {/* Yes / No */}
-                        <div className="flex gap-2 ml-6 mb-3">
-                          {(["yes", "no"] as const).map(opt => (
-                            <button key={opt} type="button"
-                              data-testid={`answer-${q.id}-${opt}`}
-                              aria-pressed={a.answer === opt}
-                              onClick={() => setAnswer(q.id, "answer", answers[q.id]?.answer === opt ? "" : opt)}
-                              className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all border ${
-                                a.answer === opt
-                                  ? checklistAnswerClass(opt)
-                                  : "bg-background text-muted-foreground border-border hover:border-primary hover:text-primary"
-                              }`}>
-                              {opt}
-                            </button>
-                          ))}
-                        </div>
-
-                        {/* Comments + Photos */}
-                        <div className="ml-6 space-y-2">
-                          <Textarea
-                            data-testid={`comments-${q.id}`}
-                            placeholder={isTank && a.answer === "no" ? "Describe the finding and its location..." : "Add comments..."}
-                            maxLength={2000}
-                            value={a.comments}
-                            onChange={e => setAnswer(q.id, "comments", e.target.value)}
-                            className="text-sm resize-none"
-                            rows={2}
-                          />
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {a.photos.map((photo, pi) => (
-                              <div key={pi} className="relative w-14 h-14 rounded-lg overflow-hidden border border-border group">
-                                <img src={photo} alt="" className="w-full h-full object-cover" />
-                                <button type="button" onClick={() => removePhoto(q.id, pi)}
-                                  className="absolute top-0.5 right-0.5 w-4 h-4 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <X className="w-2.5 h-2.5 text-white" />
-                                </button>
-                              </div>
-                            ))}
-                            <button type="button" onClick={() => fileInputRefs.current[q.id]?.click()}
-                              className="w-14 h-14 rounded-lg border-2 border-dashed border-border flex flex-col items-center justify-center hover:border-primary hover:bg-accent/30 transition-colors text-muted-foreground hover:text-primary">
-                              <Camera className="w-4 h-4 mb-0.5" />
-                              <span className="text-xs">Photo</span>
-                            </button>
-                            <input ref={el => fileInputRefs.current[q.id] = el} type="file" accept="image/*" multiple className="hidden" onChange={e => handlePhoto(q.id, e)} />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Card>
-          );
-        })}
-      </div>
-
-      {/* Report ready modal */}
-      {reportReady && !emailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-card rounded-xl shadow-2xl w-full max-w-sm border border-border">
-            <div className="p-6">
-              <div className="flex flex-col items-center text-center mb-5">
-                <div className="w-14 h-14 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mb-3">
-                  <CheckCircle className="w-7 h-7 text-green-600" />
-                </div>
-                <h2 className="font-semibold text-base">Report Generated!</h2>
-                <p className="text-sm text-muted-foreground mt-1">PDF downloaded to your device.</p>
-              </div>
-              <div className="space-y-2">
-                <Button className="w-full gap-2" onClick={handlePreviewPdf}>
-                  <FileDown className="w-4 h-4" /> Preview PDF
-                </Button>
-                <Button variant="outline" className="w-full gap-2" onClick={() => setEmailModalOpen(true)}>
-                  <Share2 className="w-4 h-4" /> Email Report
-                </Button>
-                <Button variant="outline" className="w-full gap-2" onClick={() => {
-                  if (pdfBlob) {
-                    const url = URL.createObjectURL(pdfBlob);
-                    const a = document.createElement("a");
-                    a.href = url; a.download = pdfFilename;
-                    document.body.appendChild(a); a.click();
-                    document.body.removeChild(a); URL.revokeObjectURL(url);
-                  }
-                }}>
-                  <FileDown className="w-4 h-4" /> Download Again
-                </Button>
-                <Button variant="ghost" className="w-full" onClick={() => { setReportReady(false); navigate("/dashboard"); }}>
-                  Done — Go to Dashboard
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Email modal */}
-      {emailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={e => { if (e.target === e.currentTarget) setEmailModalOpen(false); }}>
-          <div className="bg-background rounded-xl shadow-2xl w-full max-w-sm border border-border p-5">
-            <h2 className="font-semibold text-base mb-1">Send Inspection Report</h2>
-            <p className="text-xs text-muted-foreground mb-4">The PDF will be generated and emailed as an attachment.</p>
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="report-email-to" className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Send To *</label>
-                <input
-                  id="report-email-to"
-                  type="email"
-                  value={emailTo}
-                  onChange={e => setEmailTo(e.target.value)}
-                  placeholder="client@company.com"
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                  autoFocus
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-2 w-full gap-2"
-                  onClick={() => setEmailTo(accountEmail)}
-                  disabled={sendingEmail || !accountEmail}
-                  data-testid="button-send-to-self"
-                >
-                  <Mail className="w-4 h-4" /> Send myself the report
-                </Button>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Fills in the email address on your account.
-                </p>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">CC (optional)</label>
-                <input
-                  type="text"
-                  value={emailCc}
-                  onChange={e => setEmailCc(e.target.value)}
-                  placeholder="cc@company.com, another@company.com"
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Message (optional)</label>
-                <textarea
-                  value={emailMessage}
-                  onChange={e => setEmailMessage(e.target.value)}
-                  placeholder="Please find attached your inspection report..."
-                  rows={3}
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
-                />
-              </div>
-            </div>
-            <div className="flex gap-3 mt-5">
-              <Button variant="outline" className="flex-1" onClick={() => setEmailModalOpen(false)} disabled={sendingEmail}>Cancel</Button>
-              <Button className="flex-1" onClick={handleSendEmail} disabled={sendingEmail || !emailTo.trim()}>
-                {sendingEmail ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Sending...</> : <><Share2 className="w-4 h-4 mr-2" />Send Report</>}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Sticky action bar */}
-      <div className="fixed bottom-0 left-0 right-0 md:left-64 bg-card border-t border-border px-4 py-3 flex gap-2 z-40">
-        <Button variant="outline" onClick={() => navigate("/dashboard")} className="gap-2 flex-shrink-0">
-          <ArrowLeft className="w-4 h-4" />
-          <span className="hidden sm:inline">Back</span>
-        </Button>
-        <Button variant="outline" onClick={handleSave} className="gap-2 flex-shrink-0" disabled={saving} data-testid="button-save">
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span className="hidden sm:inline">{saving ? "Saving..." : "Save"}</span>
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => setEmailModalOpen(true)}
-          className="gap-2 flex-shrink-0"
-        >
-          <Share2 className="w-4 h-4" />
-          <span className="hidden sm:inline">Send Report</span>
-        </Button>
-        <Button onClick={handleGenerateReport} className="gap-2 flex-1" disabled={generatingPdf} data-testid="button-complete">
-          {generatingPdf
-            ? <><Loader2 className="w-4 h-4 animate-spin" />Generating...</>
-            : <><FileDown className="w-4 h-4" />{isTankDraft ? "Generate Draft PDF" : "Generate Report"}</>
-          }
-        </Button>
-      </div>
-    </Layout>
-  );
+  return <Layout>{existing
+    ? <ChecklistEditor initial={existing} template={template} questions={questions} />
+    : <NewChecklist template={template}/>}
+  </Layout>;
 }

@@ -1,11 +1,11 @@
 {
   "name": "Midwest Training and Consulting Services",
   "short_name": "MTCS Inspect",
-  "description": "SPCC and Stormwater monthly compliance inspections",
+  "description": "MTCS field inspections, reports and offline drafts for SPCC, stormwater and tank checklists.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#15803d",
+  "background_color": "#f2f6fa",
+  "theme_color": "#192f59",
   "orientation": "portrait-primary",
   "icons": [
     {

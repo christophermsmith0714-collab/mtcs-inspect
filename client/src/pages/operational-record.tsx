@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { ChecklistHeading, checklistAnswerClass } from "@/components/checklist-style";
-import { useStore } from "@/lib/store";
+import { useStore, type Inspection } from "@/lib/store";
+import { useChecklistDraft } from "@/hooks/use-checklist-draft";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -26,7 +27,7 @@ function Field({ field, value, onChange, disabled, prefix }: {
     <label id={`${id}-label`} htmlFor={id} className="text-sm font-medium">{field.label}{field.required && " *"}</label>
     {field.type === "yesno" ? <div role="group" aria-labelledby={`${id}-label`} className="flex gap-2 mt-2">
       {(["yes", "no"] as const).map(answer => <Button key={answer} type="button" variant="outline" disabled={disabled}
-        aria-pressed={value === answer} className={value === answer ? checklistAnswerClass(answer, true) : ""}
+        aria-pressed={value === answer} className={"min-h-12 flex-1 " + (value === answer ? checklistAnswerClass(answer, true) : "")}
         onClick={() => onChange(value === answer ? "" : answer)}>{answer.toUpperCase()}</Button>)}
     </div> : field.type === "textarea" ? <Textarea id={id} value={value} maxLength={2000} rows={2} disabled={disabled}
       onChange={event => onChange(event.target.value)} className="mt-1" /> :
@@ -39,68 +40,96 @@ function Field({ field, value, onChange, disabled, prefix }: {
 export default function OperationalRecordPage({ templateId, inspectionId, kind, readOnly = false }: {
   templateId: number; inspectionId: number | null; kind: RecordType; readOnly?: boolean;
 }) {
-  const { currentUser, getInspection, addInspection, updateInspection } = useStore();
-  const existing = inspectionId ? getInspection(inspectionId) : undefined;
-  const [record, setRecord] = useState<OperationalRecord>(() => existing?.recordData ?? blankRecord(kind));
-  const [recordId, setRecordId] = useState(inspectionId);
-  const [name, setName] = useState(existing?.inspectionName || "");
-  const [inspector, setInspector] = useState(existing?.inspectorName || currentUser?.name || "");
-  const [date, setDate] = useState(existing?.inspectionDate || format(new Date(), "yyyy-MM-dd"));
-  const [status, setStatus] = useState(existing?.status || "in_progress");
+
+  const { currentUser, getInspection, isPending, offline, syncNow, resolveInspectionId } = useStore();
+  // A refresh of a newly started form should reopen its saved draft. Attach only
+  // the ID to this history entry so starting another record gets a clean form.
+  const restored = !inspectionId && history.state?.draftOwner === currentUser?.id
+    ? getInspection(history.state.draftId) : undefined;
+  const existing = inspectionId ? getInspection(inspectionId)
+    : restored?.templateId === templateId && restored.recordData?.kind === kind ? restored : undefined;
+  const title = recordTemplates.find(template => template.type === kind)!.name;
+  const [initial] = useState<Inspection>(() => existing || {
+    id: 0, templateId, userId: currentUser!.id, facilityName: recordFacilityName(kind), facilityAddress: "",
+    inspectorName: currentUser?.name || "", inspectionDate: format(new Date(), "yyyy-MM-dd"), inspectionName: "",
+    status: "in_progress", generalComments: "", answers: [], recordData: blankRecord(kind), createdAt: "",
+  });
+  const draft = useChecklistDraft(initial);
+  const snapshot = readOnly && existing ? existing : draft.record;
+  const record = snapshot.recordData!;
+  const { inspectionName: name, inspectorName: inspector, inspectionDate: date, status } = snapshot;
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  // Navigation can render the detail view before the store's save update commits.
-  // Refresh its read-only snapshot when that saved record arrives.
-  useEffect(() => {
-    if (!readOnly || !existing?.recordData) return;
-    setRecord(existing.recordData); setName(existing.inspectionName || "");
-    setInspector(existing.inspectorName); setDate(existing.inspectionDate); setStatus(existing.status);
-  }, [readOnly, existing]);
-  const title = recordTemplates.find(template => template.type === kind)!.name;
   const disabled = readOnly || busy;
   const quarterly = kind === "american_concrete_quarterly";
   const summary = quarterlySummary(record);
+  const answered = record.checks.filter(check => check.answer).length;
+  const recordId = draft.persistedId.current;
+  const pending = !!recordId && isPending(recordId);
+  useEffect(() => {
+    if (inspectionId || !recordId || history.state?.draftId === recordId) return;
+    history.replaceState({ ...history.state, draftOwner: currentUser?.id, draftId: recordId }, "");
+  }, [currentUser?.id, inspectionId, recordId]);
+  const setRecord = (transform: (previous: OperationalRecord) => OperationalRecord) =>
+    draft.update({ recordData: transform(record) }, true);
   const updateField = (key: string, value: string) => setRecord(previous => ({ ...previous, fields: { ...previous.fields, [key]: value } }));
+  const setName = (value: string) => draft.update({ inspectionName: value }, true);
+  const setInspector = (value: string) => draft.update({ inspectorName: value }, true);
+  const setDate = (value: string) => draft.update({ inspectionDate: value }, true);
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "start" });
 
-  async function persist(complete = false) {
-    const missing = [!inspector.trim() ? "Completed by" : "", !date ? "Date" : "", ...(complete ? recordCompletionErrors(record) : [])].filter(Boolean);
-    if (missing.length) { setErrors(missing); throw new Error("Review the required fields listed above the form."); }
-    const payload = {
-      userId: currentUser!.id, templateId, facilityName: recordFacilityName(kind), facilityAddress: "", inspectorName: inspector.trim(),
-      inspectionDate: date, inspectionName: name.trim() || title, generalComments: "", recordData: record,
-      status: complete ? "completed" as const : "in_progress" as const,
-    };
-    let id = recordId;
-    if (id) await updateInspection(id, payload);
-    else { const saved = await addInspection(payload); id = saved.id; setRecordId(id); }
-    setStatus(payload.status); setErrors([]);
-    return id;
-  }
-
-  async function action(mode: "save" | "complete" | "pdf") {
+  async function action(mode: "save" | "complete" | "pdf" | "back") {
     if (busy) return;
     setBusy(true);
     try {
-      const id = readOnly ? recordId! : await persist(mode === "complete");
-      if (mode === "pdf") {
-        const response = await apiRequest("GET", `/api/inspections/${id}/record-pdf`);
-        if (!response.ok) throw new Error("Could not generate the PDF.");
-        const url = URL.createObjectURL(await response.blob());
-        const anchor = document.createElement("a");
-        anchor.href = url; anchor.download = `${kind}_${date}.pdf`;
-        document.body.appendChild(anchor); anchor.click(); anchor.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        toast({ title: "PDF downloaded" });
-      } else toast({ title: mode === "complete" ? "Record completed" : "Draft saved" });
-      if (mode === "complete") navigate(`/inspection/${id}`);
-      if (mode === "save" && !inspectionId) navigate(`/inspection/${id}/edit`);
+      if (mode === "back") {
+        if (!readOnly) await draft.flush();
+        navigate("/dashboard");
+        return;
+      }
+      if (mode === "complete") {
+        const missing = [!inspector.trim() ? "Completed by" : "", !date ? "Date" : "", ...recordCompletionErrors(record)].filter(Boolean);
+        setErrors(missing);
+        if (missing.length) {
+          requestAnimationFrame(() => jump("record-errors"));
+          return;
+        }
+        const saved = await draft.finish();
+        toast({ title: "Record completed", description: offline ? "Saved on this device. It will sync when online." : undefined });
+        navigate("/inspection/" + resolveInspectionId(saved.id), { replace: true });
+        return;
+      }
+
+      // A PDF only reads the saved record. Never downgrade an unchanged, completed
+      // record or silently create one merely because its download button was used.
+      if (mode === "save" && !recordId && draft.state === "saved") draft.update({ recordData: record });
+      if (!readOnly) await draft.flush();
+      const localId = draft.persistedId.current;
+      if (!localId) throw new Error("Save the draft first.");
+      if (mode === "save") {
+        setErrors([]);
+        toast({ title: "Draft saved", description: isPending(localId) ? "Saved on this device. Sync pending." : undefined });
+        if (!inspectionId) navigate("/inspection/" + resolveInspectionId(localId) + "/edit", { replace: true });
+        return;
+      }
+      if (isPending(localId)) await syncNow();
+      const id = resolveInspectionId(localId);
+      if (id < 1 || isPending(id)) throw new Error("Reconnect and finish syncing before downloading.");
+      const response = await apiRequest("GET", "/api/inspections/" + id + "/record-pdf");
+      if (!response.ok) throw new Error("Could not generate the PDF.");
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = (status === "completed" ? "" : "DRAFT_") + kind + "_" + date + ".pdf";
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast({ title: "PDF downloaded" });
     } catch (error) {
       toast({ title: "Unable to finish", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
     } finally { setBusy(false); }
   }
-
   const section = (index: number) => {
     const item = recordSections[kind][index];
     return <Card key={item.title}><CardContent className="p-4">
@@ -127,20 +156,55 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
       onClick={() => setRecord(previous => ({ ...previous, rows: [...previous.rows, blankRow(columns)] }))}>Add entry</Button>}
   </CardContent></Card>;
 
-  return <Layout title={title}>
-    <div className="max-w-4xl mx-auto space-y-4 pb-28">
-      <p className="text-sm text-muted-foreground">{recordCategory(kind)} / {title}</p>
-      <div className="flex flex-wrap items-center justify-between gap-2"><h1 className="text-xl font-bold">{title}</h1>
-        <span className="text-sm font-medium">{status === "completed" ? "Completed" : "Draft"}</span></div>
-      {!readOnly && <p className="text-sm text-muted-foreground">{quarterly ? "Save a draft at any time. Skip questions that do not apply, or choose N/A. Fields marked * are needed to complete the record; closeout dates may remain blank for open deficiencies." : "Save a draft at any time. Fields marked * and all checklist responses are needed to complete the record."}</p>}
-      {errors.length > 0 && <div role="alert" className="border border-red-300 rounded-lg p-4 text-sm">
-        <p className="font-semibold">Complete these fields:</p><ul className="list-disc pl-5">{errors.map(error => <li key={error}>{error}</li>)}</ul>
+
+  return <Layout>
+    <div className="mx-auto max-w-4xl space-y-4 pb-40">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
+        <span className="text-muted-foreground">{recordCategory(kind)}</span>
+        {!readOnly && <span role="status" className="text-muted-foreground">
+          {draft.state === "failed" ? "Not saved" : draft.state === "pending" ? "Saving…" :
+            pending ? "Saved on device" : recordId ? "Saved" : "Automatically saves as you work"}
+        </span>}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <span className={"rounded-md px-2 py-1 text-xs font-semibold " + (status === "completed" ? "status-completed" : "status-in_progress")}>
+          {status === "completed" ? "Completed" : "Draft"}
+        </span>
+      </div>
+      {!readOnly && status === "completed" && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        Changing a response or detail will reopen this record as a draft.
+      </p>}
+      {draft.state === "failed" && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+        Could not save. Check the inspector, date, quantities and device storage. Retry with Save draft.
+      </p>}
+      {!readOnly && <p className="text-sm text-muted-foreground">{quarterly
+        ? "Use N/A or skip inapplicable questions. Complete required fields and describe each deficiency and corrective action. Leave closeout dates blank for open work."
+        : "Fields marked * and all checklist responses are needed to complete this record."}</p>}
+      {quarterly && <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <strong>{answered} of {record.checks.length} answered</strong>
+          <span>{summary.openNumbers.length} open · {summary.count - summary.openNumbers.length} closed</span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div className="h-full bg-primary" style={{ width: (answered / record.checks.length) * 100 + "%" }}/>
+        </div>
+        {!!summary.openNumbers.length && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="mr-1 font-medium">Open findings</span>
+          {summary.openNumbers.map(number => <button key={number} className="min-h-11 rounded-lg bg-amber-100 px-3 font-semibold text-amber-900"
+            onClick={() => jump("quarterly-check-" + number)}>Check {number}</button>)}
+        </div>}
+        {answered < record.checks.length && <button className="min-h-11 text-sm font-semibold text-primary"
+          onClick={() => jump("quarterly-check-" + (record.checks.findIndex(c => !c.answer) + 1))}>Go to first unanswered</button>}
+      </section>}
+      {errors.length > 0 && <div role="alert" id="record-errors" className="scroll-mt-24 border border-red-300 rounded-lg p-4 text-sm">
+        <p className="font-semibold">Complete the following fields</p><ul className="list-disc pl-5">{errors.map(error => <li key={error}>{error}</li>)}</ul>
       </div>}
       <Card><CardContent className="p-4">
         <ChecklistHeading number={1}>Record details</ChecklistHeading>
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="sm:col-span-2"><label htmlFor="record-name" className="text-sm font-medium">Record name</label>
-            <Input id="record-name" value={name} placeholder={title} maxLength={300} disabled={disabled} onChange={event => setName(event.target.value)} className="mt-1" /></div>
+            <Input id="record-name" value={name || ""} placeholder={title} maxLength={300} disabled={disabled} onChange={event => setName(event.target.value)} className="mt-1" /></div>
           <div><label htmlFor="record-inspector" className="text-sm font-medium">{kind === "controlled_drainage" ? "Completed by" : "Inspector"} *</label>
             <Input id="record-inspector" value={inspector} maxLength={100} disabled={disabled} onChange={event => setInspector(event.target.value)} className="mt-1" /></div>
           <div><label htmlFor="record-date" className="text-sm font-medium">{kind === "controlled_drainage" ? "Discharge date" : "Date"} *</label>
@@ -154,8 +218,8 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
         }))} />
         <Card><CardContent className="p-4 space-y-2 text-sm">
           <h2 className="font-semibold">Quarterly closeout summary</h2>
-          <p>Deficiencies (NO items): {summary.count}</p>
-          <p>{summary.count === 0 ? "No deficiencies recorded." : summary.allClosed ? "All deficiencies have a corrective action and closeout date." : `Still open: checks ${summary.openNumbers.join(", ")}`}</p>
+          <p>{summary.count} deficiencies recorded</p>
+          <p>{summary.count === 0 ? "No deficiencies recorded." : summary.allClosed ? "All deficiencies have a corrective action and closeout date." : `Checks ${summary.openNumbers.join(", ")} remain open.`}</p>
           <p className="text-muted-foreground">{record.checks.filter(check => check.answer === "n/a").length} marked N/A · {record.checks.filter(check => !check.answer).length} skipped / unanswered</p>
         </CardContent></Card>
         {section(0)}{section(1)}{section(2)}
@@ -167,7 +231,7 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
           <div className="divide-y divide-border">{transferChecks.map((question, index) => <fieldset key={question} className="py-4">
             <legend className="text-sm font-medium pt-3">{index + 1}. {question}</legend>
             <div className="flex flex-wrap gap-2 my-3">{(["yes", "no", "n/a"] as const).map(answer => <Button key={answer} type="button" variant="outline"
-              disabled={disabled} aria-pressed={record.checks[index].answer === answer} className={record.checks[index].answer === answer ? checklistAnswerClass(answer) : ""}
+              disabled={disabled} aria-pressed={record.checks[index].answer === answer} className={"min-h-12 flex-1 " + (record.checks[index].answer === answer ? checklistAnswerClass(answer, true) : "")}
               onClick={() => setRecord(previous => ({ ...previous, checks: previous.checks.map((check, i) => i === index ? { ...check, answer: check.answer === answer ? "" : answer } : check) }))}>{answer.toUpperCase()}</Button>)}</div>
             <label htmlFor={`check-${index}-comment`} className="text-xs font-medium">Comments / correction</label>
             <Textarea id={`check-${index}-comment`} value={record.checks[index].comments} disabled={disabled} maxLength={2000} rows={2} className="mt-1"
@@ -178,12 +242,15 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
       </>}
       {kind === "controlled_drainage" && <>{section(0)}{section(1)}{rowEditor(dispositionColumns, "Contaminated water disposition")}{section(2)}{section(3)}</>}
     </div>
-    <div className="fixed bottom-0 left-0 right-0 md:left-64 bg-card border-t border-border p-3 flex flex-wrap justify-center gap-2 z-40">
-      <Button variant="ghost" disabled={busy} onClick={() => navigate("/dashboard")}>Back</Button>
-      {readOnly ? <Button variant="outline" disabled={busy} onClick={() => navigate(`/inspection/${recordId}/edit`)}>Edit record</Button> :
-        <Button variant="outline" disabled={busy} onClick={() => action("save")}>Save draft</Button>}
-      <Button variant="outline" disabled={busy} onClick={() => action("pdf")}>Download PDF</Button>
-      {!readOnly && <Button disabled={busy} onClick={() => action("complete")}>{busy ? "Saving..." : "Complete record"}</Button>}
+
+    <div className="fixed bottom-0 left-0 right-0 md:left-64 bg-card border-t border-border p-3 pb-[calc(.75rem+env(safe-area-inset-bottom))] flex flex-wrap justify-center gap-2 z-30">
+      <Button className="min-h-11" variant="ghost" disabled={busy} onClick={() => action("back")}>Back</Button>
+      {readOnly ? <Button className="min-h-11" variant="outline" disabled={busy} onClick={() => navigate("/inspection/" + resolveInspectionId(recordId) + "/edit")}>Edit record</Button> :
+        status !== "completed" && <Button className="min-h-11" variant="outline" disabled={busy} onClick={() => action("save")}>Save draft</Button>}
+      <Button className="min-h-11" variant="outline" disabled={busy || offline || !recordId || draft.state !== "saved"} onClick={() => action("pdf")}>
+        {status === "completed" ? "Download PDF" : "Draft PDF"}
+      </Button>
+      {!readOnly && status !== "completed" && <Button className="min-h-11" disabled={busy} onClick={() => action("complete")}>{busy ? "Saving…" : "Complete record"}</Button>}
     </div>
   </Layout>;
 }

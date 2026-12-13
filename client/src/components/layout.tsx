@@ -1,140 +1,159 @@
+import { useState } from "react";
 import { Link } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import {
+  ClipboardCheck,
+  LayoutDashboard,
+  LogOut,
+  Users,
+  Menu,
+  ClipboardList,
+  Settings,
+  Droplets,
+  Cloud,
+  CloudOff,
+  RefreshCw,
+  AlertCircle,
+} from "lucide-react";
 import { useStore } from "@/lib/store";
-import { LayoutDashboard, ClipboardCheck, LogOut, Users, Menu, X, ClipboardList, Settings, Droplets } from "lucide-react";
-import { useState } from "react";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 
-interface LayoutProps {
-  children: React.ReactNode;
-  title?: string;
-}
-
-export default function Layout({ children, title }: LayoutProps) {
-  const { currentUser, logout } = useStore();
+export default function Layout({ children, title }: { children: React.ReactNode; title?: string }) {
+  const { currentUser, logout, offline, pendingCount, syncError, syncing, syncNow } = useStore();
   const [location] = useHashLocation();
-  const [mobileOpen, setMobileOpen] = useState(false);
-
+  const [open, setOpen] = useState(false);
   if (!currentUser) return null;
-
   const nav = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    ...(currentUser.role === "admin" ? [
-      { href: "/admin",       label: "Clients",    icon: Users },
-      { href: "/checklists",  label: "Checklists", icon: ClipboardList },
-    ] : []),
-    { href: "/stormwater", label: "Stormwater", icon: Droplets },
-    { href: "/settings", label: "Settings", icon: Settings },
+    { path: "/dashboard", label: "Inspections", icon: LayoutDashboard },
+    ...(currentUser.role === "admin"
+      ? [
+          { path: "/admin", label: "Clients", icon: Users },
+          { path: "/checklists", label: "Checklists", icon: ClipboardList },
+        ]
+      : []),
+    { path: "/stormwater", label: "Annual stormwater", icon: Droplets },
+    { path: "/settings", label: "Settings", icon: Settings },
   ];
-
-  const SidebarContent = () => (
-    <aside className="flex flex-col h-full w-64" style={{ background: '#1e2d5e' }}>
-      {/* Logo */}
-      <div className="px-4 py-4 flex items-center gap-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-        <img src="/mtcs-logo.jpeg" alt="MTCS" className="w-10 h-10 rounded-lg object-contain" style={{ background: 'white', padding: '3px' }} />
-        <div>
-          <div className="font-bold text-xs leading-tight" style={{ color: '#ffffff' }}>Midwest Training &</div>
-          <div className="font-bold text-xs" style={{ color: '#4a90d9' }}>Consulting Services</div>
-          <div className="text-xs" style={{ color: 'rgba(255,255,255,0.45)', fontSize: '9px', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Compliance Made Easy</div>
-        </div>
+  const mark = (
+    <Link
+      href="/dashboard"
+      className="flex items-center gap-2 text-xl font-bold tracking-tight text-white"
+      onClick={() => setOpen(false)}
+    >
+      <ClipboardCheck className="text-blue-200 w-6 h-6" />
+      <span>
+        MTCS <span className="text-blue-200 font-medium">Inspect</span>
+      </span>
+    </Link>
+  );
+  const status = offline
+    ? "Offline"
+    : syncError
+      ? "Sync needs attention"
+      : syncing
+        ? "Syncing…"
+        : pendingCount
+          ? "Waiting to sync"
+          : "Online";
+  const sidebar = (
+    <aside className="flex flex-col h-full w-64 bg-[#182f59] text-white p-4">
+      <div className="pl-2 pt-2 pb-6">
+        {mark}
+        <p className="mt-3 text-xs text-blue-100/85">Midwest Training &amp; Consulting Services</p>
       </div>
-
-      {/* User info */}
-      <div className="px-4 py-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-        <div className="text-xs" style={{ color: 'rgba(255,255,255,0.45)' }}>Signed in as</div>
-        <div className="font-semibold text-sm truncate" style={{ color: '#ffffff' }}>{currentUser.name}</div>
-        {currentUser.company && <div className="text-xs truncate" style={{ color: '#4a90d9' }}>{currentUser.company}</div>}
-        {currentUser.role === "admin" && <span className="inline-block mt-1 text-xs px-2 py-0.5 rounded" style={{ background: 'rgba(74,144,217,0.2)', color: '#4a90d9', fontWeight: 600 }}>Admin</span>}
-      </div>
-
-      {/* Nav */}
-      <nav className="flex-1 py-2">
-        {nav.map(({ href, label, icon: Icon }) => {
-          const active = location === href || (location === "/" && href === "/dashboard") || (href !== "/dashboard" && location.startsWith(href));
+      <nav className="space-y-1 border-t border-white/15 pt-5">
+        {nav.map(({ path, label, icon: Icon }) => {
+          const active =
+            location.startsWith(path) ||
+            (path === "/dashboard" && (location === "/" || location.startsWith("/inspection/")));
           return (
-            <Link key={href} href={href}>
-              <a onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-colors"
-                style={active
-                  ? { background: '#4a90d9', color: '#ffffff' }
-                  : { color: 'rgba(255,255,255,0.65)' }
-                }
-                onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'rgba(255,255,255,0.07)'; }}
-                onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                {label}
-              </a>
+            <Link
+              key={path}
+              href={path}
+              aria-current={active ? "page" : undefined}
+              onClick={() => setOpen(false)}
+              className={
+                "flex items-center gap-3 py-3 px-3 rounded-lg text-sm font-medium " +
+                (active ? "bg-[#295698] text-white" : "text-blue-100 hover:bg-white/10")
+              }
+            >
+              <Icon size={19} />
+              {label}
             </Link>
           );
         })}
       </nav>
-
-      {/* Subscription */}
-      <div className="px-4 py-3 mx-3 mb-2 rounded-lg text-xs" style={{ background: 'rgba(74,144,217,0.12)', border: '1px solid rgba(74,144,217,0.25)' }}>
-        <div className="flex items-center justify-between">
-          <span style={{ color: 'rgba(255,255,255,0.55)' }}>Subscription</span>
-          <span className="font-semibold" style={{ color: currentUser.subscriptionStatus === "active" ? '#4ade80' : '#f87171' }}>
-            {currentUser.subscriptionStatus === "active" ? "Active" : "Inactive"}
-          </span>
+      <div className="mt-auto pt-5">
+        <div className="flex gap-2 items-center px-2 text-sm text-blue-100 mb-4">
+          {offline ? <CloudOff size={17} /> : syncError ? <AlertCircle size={17} /> : <Cloud size={17} />}
+          {status}
         </div>
-      </div>
-
-      {/* Logout */}
-      <div className="px-3 pb-4">
-        <button className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors" style={{ color: 'rgba(255,255,255,0.5)' }}
-          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.9)'; }}
-          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.5)'; }}
-          onClick={logout}>
-          <LogOut className="w-4 h-4" /> Sign Out
+        <div className="border-t border-white/15 py-4 px-2 text-sm">
+          <div className="font-semibold truncate">{currentUser.name}</div>
+          <div className="text-blue-200 truncate">{currentUser.company}</div>
+          <div className="mt-1 text-xs text-blue-100">
+            {currentUser.role === "admin" ? "Administrator" : "Client"} ·{" "}
+            {currentUser.subscriptionStatus === "active" ? "Active" : "Inactive"}
+          </div>
+        </div>
+        <button
+          onClick={logout}
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-3 hover:bg-white/10 text-sm"
+        >
+          <LogOut size={17} /> Sign out
         </button>
       </div>
     </aside>
   );
-
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
-      {/* Desktop sidebar */}
-      <div className="hidden md:flex flex-col">
-        <SidebarContent />
+    <div className="flex h-[100dvh] bg-background overflow-hidden">
+      <div className="hidden md:block shrink-0 overflow-y-auto bg-[#182f59]">{sidebar}</div>
+      <div className="md:hidden fixed top-0 left-0 right-0 z-40 mobile-header-safe flex items-center px-4 justify-between bg-[#182f59] text-white">
+        {mark}
+        <button className="w-11 h-11 grid place-items-center" aria-label="Open menu" onClick={() => setOpen(true)}>
+          <Menu size={23} />
+        </button>
       </div>
-
-      {/* Mobile header */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-50 mobile-header-safe flex items-center px-4 gap-3" style={{ background: '#1e2d5e' }}>
-        <img src="/mtcs-logo.jpeg" alt="MTCS" className="w-7 h-7 rounded object-contain" style={{ background: 'white', padding: '2px' }} />
-        <span className="font-semibold text-sm flex-1" style={{ color: '#ffffff' }}>Midwest Training & Consulting</span>
-        <Button variant="ghost" size="icon" onClick={() => setMobileOpen(true)} style={{ color: 'rgba(255,255,255,0.8)' }}>
-          <Menu className="w-5 h-5" />
-        </Button>
-      </div>
-
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
-          <div className="flex-1 bg-black/40" onClick={() => setMobileOpen(false)} />
-          <div className="w-72 h-full flex flex-col">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
-              <span className="font-semibold">Menu</span>
-              <Button variant="ghost" size="icon" onClick={() => setMobileOpen(false)}>
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              <SidebarContent />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main content */}
-      <main className="flex-1 overflow-y-auto main-content-safe">
-        {title && (
-          <div className="px-6 py-5 border-b border-border bg-card/50">
-            <h1 className="text-xl font-semibold">{title}</h1>
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="left" className="p-0 w-64 overflow-y-auto border-none bg-[#182f59] text-white">
+          <SheetTitle className="sr-only">Main menu</SheetTitle>
+          {sidebar}
+        </SheetContent>
+      </Sheet>
+      <main className="flex-1 min-w-0 overflow-y-auto main-content-safe">
+        {(offline || pendingCount > 0 || syncError || syncing) && (
+          <div
+            role="status"
+            className={
+              "flex items-center gap-3 px-4 py-2 text-sm " +
+              (offline || syncError ? "bg-amber-100 text-amber-950" : "bg-blue-50 text-blue-950")
+            }
+          >
+            {offline ? (
+              <CloudOff className="shrink-0" size={19} />
+            ) : (
+              <RefreshCw size={17} className={syncing ? "animate-spin shrink-0" : "shrink-0"} />
+            )}
+            <span className="flex-1 break-words">
+              {status}
+              {pendingCount > 0 ? " · " + pendingCount + " pending" : ""}
+              {syncError
+                ? " · " + syncError
+                : offline
+                  ? " · Keep working on this device. Reports require a connection."
+                  : ""}
+            </span>
+            {!offline && !syncing && (
+              <button className="font-semibold underline shrink-0 py-2" onClick={() => syncNow().catch(() => {})}>
+                Retry sync
+              </button>
+            )}
           </div>
         )}
-        <div className="p-4 md:p-6">{children}</div>
+        <div className="mx-auto max-w-[1240px] p-4 sm:p-6 lg:p-8">
+          {title && <h1 className="font-bold tracking-tight text-2xl mb-5">{title}</h1>}
+          {children}
+        </div>
       </main>
     </div>
   );

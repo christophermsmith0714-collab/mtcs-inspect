@@ -24,6 +24,7 @@ export type Question = {
   templateId: number;
   section: string;
   questionText: string;
+  findingAnswer?: string | null;
   recommendResponse: string;
   order: number;
 };

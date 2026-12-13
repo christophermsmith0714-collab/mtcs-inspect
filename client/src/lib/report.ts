@@ -1,4 +1,5 @@
 import type { Question, Template } from "./data";
+import { isFinding } from "@shared/findings";
 
 type AnswerState = { answer: "yes" | "no" | "n/a" | ""; comments: string; photos: string[] };
 
@@ -28,6 +29,7 @@ export function buildEmailReport({
   const yesCount = questions.filter(q => answers[q.id]?.answer === "yes").length;
   const noCount  = questions.filter(q => answers[q.id]?.answer === "no").length;
   const naCount  = questions.filter(q => answers[q.id]?.answer === "n/a").length;
+  const findings = questions.filter(q => isFinding(q, answers[q.id]?.answer, template.type));
 
   const sections = [...new Set(questions.map(q => q.section))];
 
@@ -44,15 +46,15 @@ export function buildEmailReport({
   body += `SUMMARY\n`;
   body += `${"─".repeat(40)}\n`;
   body += `  YES:   ${yesCount}\n`;
-  body += `  NO:    ${noCount}${noCount > 0 ? "  ← ACTION REQUIRED" : ""}\n`;
+  body += `  NO:    ${noCount}\n`;
   body += `  N/A:   ${naCount}\n`;
   body += `  TOTAL: ${questions.length}\n`;
   body += `\n`;
 
-  if (noCount > 0) {
-    body += `⚠️  ACTION REQUIRED: ${noCount} item${noCount > 1 ? "s were" : " was"} answered NO. Review findings below and take corrective action.\n\n`;
+  if (findings.length > 0) {
+    body += `${findings.length} item${findings.length > 1 ? "s" : ""} flagged for review. See findings below.\n\n`;
   } else {
-    body += `✓  All items satisfactory — no deficiencies noted.\n\n`;
+    body += `No findings recorded for answered questions.\n\n`;
   }
 
   if (generalComments.trim()) {
@@ -72,7 +74,7 @@ export function buildEmailReport({
     sectionQs.forEach((q, idx) => {
       const a = answers[q.id] || { answer: "", comments: "", photos: [] };
       const ansLabel = a.answer === "yes" ? "YES" : a.answer === "no" ? "NO " : a.answer === "n/a" ? "N/A" : "---";
-      const flag = a.answer === "no" ? " ← ACTION REQUIRED" : "";
+      const flag = isFinding(q, a.answer, template.type) ? " ← ACTION REQUIRED" : "";
       body += `${String(idx + 1).padStart(2, " ")}. [${ansLabel}]${flag}\n`;
       body += `    ${q.questionText}\n`;
       if (a.comments.trim()) {

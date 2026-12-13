@@ -1,4 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import type { Question } from "./data";
 
 const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 
@@ -47,10 +48,26 @@ function buildHeaders(hasBody: boolean): Record<string, string> {
   return headers;
 }
 
+export class RequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export type QuestionCache = {
+  read(id: number): Question[] | undefined;
+  write(id: number, rows: Question[]): Promise<void>;
+};
+let questions: QuestionCache | null = null;
+export function setQuestionCache(cache: QuestionCache | null) {
+  questions = cache;
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    let reason: string;
+    try { reason = JSON.parse(text).error || res.statusText; }
+    catch { reason = res.statusText || "Request failed"; }
+    throw new RequestError(res.status, `${res.status}: ${reason}`);
   }
 }
 
@@ -58,12 +75,36 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  timeoutMs?: number,
 ): Promise<Response> {
-  const res = await fetch(`${API_BASE}${url}`, {
-    method,
-    headers: buildHeaders(data !== undefined),
-    body: data ? JSON.stringify(data) : undefined,
-  });
+  const match = method === "GET" && url.match(/^\/api\/templates\/(\d+)\/questions$/);
+  const cache = match && questions;
+  const templateId = match ? Number(match[1]) : 0;
+  const controller = new AbortController();
+  const timeout = timeoutMs ?? (cache ? 8000 : 0);
+  const timer = timeout ? setTimeout(() => controller.abort(), timeout) : undefined;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${url}`, {
+      method,
+      headers: buildHeaders(data !== undefined),
+      body: data ? JSON.stringify(data) : undefined,
+      signal: controller.signal,
+    });
+    if (cache && res.ok) {
+      const rows: Question[] = await res.clone().json();
+      if (cache === questions && Array.isArray(rows)) await cache.write(templateId, rows);
+    }
+  } catch (error) {
+    if (cache && cache === questions) {
+      const cached = cache.read(templateId);
+      if (cached) return new Response(JSON.stringify(cached), {headers: {"Content-Type": "application/json"}});
+      throw new Error("This checklist is not available offline yet. Reconnect and open it once.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 
   // Don't throw on auth errors — let callers handle them
   if (res.status === 401 || res.status === 403) return res;
@@ -78,9 +119,7 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey[0] as string}`, {
-      headers: buildHeaders(false),
-    });
+    const res = await apiRequest("GET", queryKey[0] as string);
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
       return null;
@@ -94,6 +133,8 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),
+      // Let the question reader return a saved checklist without a network.
+      networkMode: "always",
       refetchInterval: false,
       refetchOnWindowFocus: false,
       staleTime: Infinity,
