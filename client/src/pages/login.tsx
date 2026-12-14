@@ -57,7 +57,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col justify-center gap-6 bg-background px-5 py-6 sm:gap-8 lg:flex-row lg:gap-0 lg:p-0">
+    <div className="sign-in-screen flex min-h-screen flex-col justify-center gap-6 bg-background px-5 py-6 sm:gap-8 lg:flex-row lg:gap-0 lg:p-0">
       <div className="lg:flex lg:w-[clamp(420px,36vw,480px)] lg:flex-col lg:justify-between lg:gap-12 lg:bg-gradient-to-br lg:from-[#142b52] lg:to-[#234579] lg:p-12">
         <CompanyWordmark />
         <div className="hidden lg:block">

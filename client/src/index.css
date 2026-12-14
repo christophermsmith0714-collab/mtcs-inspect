@@ -4,6 +4,10 @@
 
 @layer base {
   :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
     /* MTCS report palette: navy + approved blue #548dd4 */
     --background: 210 20% 96%;
     --foreground: 224 50% 24%;
@@ -128,29 +132,58 @@
   body { background: white; color: black; }
 }
 
-/* iOS safe-area support for mobile header/notch */
+/* Keep the header, menu and backdrop on the same canvas in standalone iOS.
+   The panels paint to the edges. Only their content needs to clear the insets. */
+.app-frame {
+  height: 100vh;
+  height: 100dvh;
+}
+.app-navigation {
+  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+}
 .mobile-header-safe {
-  padding-top: env(safe-area-inset-top, 0px);
-  height: auto;
-  min-height: calc(3.5rem + env(safe-area-inset-top, 0px));
+  padding: var(--safe-top) calc(1rem + var(--safe-right)) 0 calc(1rem + var(--safe-left));
+  min-height: calc(3.5rem + var(--safe-top));
 }
 .main-content-safe {
-  padding-top: calc(3.5rem + env(safe-area-inset-top, 0px));
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  scroll-padding-block: 1rem calc(8rem + var(--safe-bottom));
+}
+.app-frame .fixed.bottom-0 {
+  padding-right: calc(.75rem + var(--safe-right));
+  padding-bottom: calc(.75rem + var(--safe-bottom));
+}
+@media (max-width: 767px) {
+  .app-frame .fixed.bottom-0 { padding-left: calc(.75rem + var(--safe-left)); }
+  .app-dialog {
+    top: calc((100dvh + var(--safe-top) - var(--safe-bottom)) / 2);
+    left: calc((100vw + var(--safe-left) - var(--safe-right)) / 2);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 1.5rem);
+    width: min(94vw, calc(100vw - var(--safe-left) - var(--safe-right) - 1.5rem));
+    overflow-y: auto;
+  }
 }
 @media (min-width: 768px) {
   .main-content-safe {
-    padding-top: 0;
+    border-top: var(--safe-top) solid #182f59;
+    padding-left: 0;
   }
+}
+.sign-in-screen {
+  min-height: 100dvh;
+  border-top: var(--safe-top) solid #182f59;
+  padding-bottom: calc(1.5rem + var(--safe-bottom));
+}
+@media (min-width: 1024px) {
+  .sign-in-screen { padding-bottom: var(--safe-bottom); }
 }
 /* Keep controls comfortable on touch screens, including when a keyboard opens. */
 .shadcn-card { border-color: hsl(var(--border)); }
 button:not(:disabled), select:not(:disabled) { cursor: pointer; }
 button.bg-primary:hover:not(:disabled) { background-color: hsl(215 80% 34%); }
 button[aria-pressed] { min-height: 44px; }
-main { scroll-padding-block: 5rem 8rem; }
 @media (max-width: 767px) {
   input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select { font-size: 16px !important; min-height: 44px; }
-  .fixed.bottom-0 { padding-bottom: max(0.75rem, env(safe-area-inset-bottom,0px)); }
 }
 
 /* Keep a dense table on wide screens. Each row becomes one labeled group in the field. */

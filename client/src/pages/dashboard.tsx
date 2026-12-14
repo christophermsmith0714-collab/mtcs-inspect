@@ -78,8 +78,10 @@ export default function DashboardPage() {
     )
     .map((i) => {
       const template = templates.find((t) => t.id === i.templateId);
-      const name = i.inspectionName || i.facilityName || template?.name || "Inspection";
+      const name = i.inspectionName?.trim() || i.facilityName?.trim() || template?.name?.trim() || "Inspection";
       const type = template?.name || "Checklist";
+      const labels = [name, type, i.facilityName].map((value) => value?.trim()).filter(Boolean);
+      const subtitle = [...new Set(labels)].slice(1).join(" · ");
       const record = i.recordData;
       const answers = new Map(i.answers.map((a) => [a.questionId, a.answer]));
       const inspectionId = resolveInspectionId(i.id);
@@ -95,7 +97,7 @@ export default function DashboardPage() {
       quarterly?.openNumbers.forEach((n) => (markers[n - 1] = 2));
       const open = markers.filter((m) => m === 2).length;
       const complete = i.status === "completed";
-      return { i, name, type, markers, open, complete, Icon: templateIcon(template?.type) };
+      return { i, name, type, subtitle, markers, open, complete, Icon: templateIcon(template?.type) };
     });
   const schedules = (work?.schedules || [])
     .filter((s) => visible(s.userId))
@@ -163,17 +165,17 @@ export default function DashboardPage() {
   }
   return (
     <Layout>
-      <div className="space-y-5">
+      <div className="space-y-2 min-[360px]:space-y-3 sm:space-y-5 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+            <h1 className="text-xl min-[400px]:text-2xl sm:text-3xl font-bold tracking-tight">
               {admin ? "Inspections" : "My inspections"}
             </h1>
             {!admin && currentUser.company && (
               <p className="text-muted-foreground text-sm mt-0.5">{currentUser.company}</p>
             )}
           </div>
-          <div className="flex gap-2 items-center flex-wrap">
+          <div className="flex min-w-0 gap-2 items-center flex-wrap">
             {admin && (
               <select
                 aria-label="Filter by client"
@@ -189,9 +191,9 @@ export default function DashboardPage() {
                 ))}
               </select>
             )}
-            <Button onClick={() => setDialog("new")} className="px-3">
+            <Button aria-label="New inspection" onClick={() => setDialog("new")} className="px-3">
               <Plus />
-              New inspection
+              <span>New<span className="hidden min-[360px]:inline"> inspection</span></span>
             </Button>
           </div>
         </div>
@@ -203,11 +205,11 @@ export default function DashboardPage() {
               onClick={() => choose(name)}
               className={
                 panel +
-                " flex items-center gap-2 sm:gap-3 p-2.5 sm:p-4 text-left hover:border-primary " +
+                " flex items-center gap-2 sm:gap-3 p-2 sm:p-4 text-left hover:border-primary " +
                 (filter === name ? "ring-2 ring-primary" : "")
               }
             >
-              <span className={"rounded-xl p-2 shrink-0 " + tone}>
+              <span className={"rounded-xl p-1.5 sm:p-2 shrink-0 " + tone}>
                 <Icon size={20} />
               </span>
               <span className="flex flex-col">
@@ -222,7 +224,7 @@ export default function DashboardPage() {
             Some schedules or finding counts are unavailable. Connect and refresh to update.
           </p>
         )}
-        <div className="flex items-center justify-between flex-wrap gap-x-4">
+        <div className="flex items-center justify-between flex-wrap gap-x-2 sm:gap-x-4">
           <button
             onClick={() => choose("Schedule")}
             className="text-sm font-semibold text-primary flex items-center gap-2 min-h-11"
@@ -251,7 +253,7 @@ export default function DashboardPage() {
           </button>
         </div>
         {featured && (
-          <section className={panel + " p-4 sm:p-6"}>
+          <section className={panel + " p-3 sm:p-6"}>
             <div className="flex justify-between gap-3 items-center">
               <div className="min-w-0">
                 <div className="flex gap-2 flex-wrap items-center text-xs text-muted-foreground">
@@ -262,18 +264,17 @@ export default function DashboardPage() {
                   {date(featured.i.inspectionDate)}
                   {isPending(featured.i.id) && " · Pending sync"}
                 </div>
-                <h2 className="font-bold text-xl sm:text-2xl mt-2 break-words">{featured.name}</h2>
-                <p className="text-sm text-muted-foreground break-words">
-                  {featured.type}
-                  {featured.i.inspectionName && featured.i.facilityName ? " · " + featured.i.facilityName : ""}
-                </p>
+                <h2 className="font-bold text-lg leading-tight sm:text-2xl mt-2">{featured.name}</h2>
+                {featured.subtitle && (
+                  <p className="text-sm text-muted-foreground">{featured.subtitle}</p>
+                )}
               </div>
               <Button className="hidden sm:flex gap-6" onClick={() => details(featured.i.id, true)}>
                 Resume <ArrowRight />
               </Button>
             </div>
             {featured.markers.length > 0 && (
-              <div className="mt-4">
+              <div className="mt-3 sm:mt-4">
                 <div className="flex flex-wrap gap-2 justify-between items-center text-sm mb-2">
                   <span>
                     <b>
@@ -282,13 +283,15 @@ export default function DashboardPage() {
                     answered
                   </span>
                   {featured.open > 0 && (
-                    <button onClick={() => details(featured.i.id)} className={amber}>
-                      <Flag size={14} />
-                      {featured.open} open {featured.open === 1 ? "finding" : "findings"}
+                    <button onClick={() => details(featured.i.id)} className="-my-2.5 py-2.5 flex">
+                      <span className={amber}>
+                        <Flag size={14} />
+                        {featured.open} open {featured.open === 1 ? "finding" : "findings"}
+                      </span>
                     </button>
                   )}
                 </div>
-                <div className="flex gap-[2px] sm:gap-1" aria-hidden>
+                <div className="flex" style={{ gap: `min(4px, ${40 / featured.markers.length}%)` }} aria-hidden>
                   {featured.markers.map((m, n) => (
                     <div
                       key={n}
@@ -301,7 +304,7 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-            <Button className="sm:hidden w-full mt-4" onClick={() => details(featured.i.id, true)}>
+            <Button className="sm:hidden w-full mt-3" onClick={() => details(featured.i.id, true)}>
               Resume <ArrowRight />
             </Button>
           </section>
@@ -319,7 +322,7 @@ export default function DashboardPage() {
               </button>
             )}
           </div>
-          <label className="flex bg-card items-center gap-2 rounded-lg border py-1 px-3 w-full sm:max-w-xs text-muted-foreground">
+          <label className="flex bg-card items-center gap-2 rounded-lg border sm:py-1 px-3 w-full sm:max-w-xs text-muted-foreground">
             <Search size={17} />
             <input
               type="search"
@@ -378,7 +381,7 @@ export default function DashboardPage() {
                     )}
                     <button
                       disabled={offline}
-                      className="p-3 text-muted-foreground hover:text-destructive"
+                      className="p-3 min-w-11 min-h-11 text-muted-foreground hover:text-destructive"
                       aria-label={"Remove schedule for " + s.facility}
                       onClick={async () => {
                         if (!confirm("Remove the schedule for " + s.facility + "? Saved inspections will remain."))
@@ -395,10 +398,10 @@ export default function DashboardPage() {
                   </div>
                 );
               })
-            : shown.map(({ i, Icon, name, type, open, complete }) => (
+            : shown.map(({ i, Icon, name, subtitle, open, complete }) => (
                 <div key={i.id} className="flex items-center px-2 sm:px-4 hover:bg-accent/40">
                   <button
-                    className="text-left flex-1 flex flex-wrap items-center min-w-0 gap-3 py-4 px-2"
+                    className="text-left flex-1 flex flex-wrap items-center min-w-0 gap-2 py-3 px-2 sm:gap-3 sm:py-4"
                     onClick={() => details(i.id, !complete && filter !== "Open findings")}
                   >
                     <span className="hidden sm:grid place-items-center w-10 h-10 rounded-xl text-primary bg-blue-50 dark:bg-blue-950">
@@ -406,10 +409,7 @@ export default function DashboardPage() {
                     </span>
                     <div className="flex-1 min-w-[145px] break-words">
                       <h3 className="font-semibold">{name}</h3>
-                      <div className="text-sm text-muted-foreground">
-                        {type}
-                        {i.inspectionName && i.facilityName ? " · " + i.facilityName : ""}
-                      </div>
+                      {subtitle && <div className="text-sm text-muted-foreground">{subtitle}</div>}
                       <p className="text-xs mt-1 text-muted-foreground">
                         {date(i.inspectionDate)} · {i.inspectorName}
                         {admin && owner(i.userId) ? " · " + owner(i.userId) : ""}
@@ -432,7 +432,7 @@ export default function DashboardPage() {
                   </button>
                   <button
                     disabled={offline || isPending(i.id)}
-                    className="p-3 text-muted-foreground hover:text-destructive disabled:opacity-40"
+                    className="p-3 min-w-11 min-h-11 text-muted-foreground hover:text-destructive disabled:opacity-40"
                     aria-label={"Delete " + name}
                     onClick={() => remove(i.id, name)}
                   >

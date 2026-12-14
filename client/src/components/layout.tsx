@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import {
@@ -7,6 +7,7 @@ import {
   LogOut,
   Users,
   Menu,
+  X,
   ClipboardList,
   Settings,
   Droplets,
@@ -16,12 +17,19 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
 export default function Layout({ children, title }: { children: React.ReactNode; title?: string }) {
   const { currentUser, logout, offline, pendingCount, syncError, syncing, syncNow } = useStore();
   const [location] = useHashLocation();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const closeOnRotate = () => { if (desktop.matches) setOpen(false); };
+    desktop.addEventListener("change", closeOnRotate);
+    return () => desktop.removeEventListener("change", closeOnRotate);
+  }, [open]);
   if (!currentUser) return null;
   const nav = [
     { path: "/dashboard", label: "Inspections", icon: LayoutDashboard },
@@ -37,10 +45,10 @@ export default function Layout({ children, title }: { children: React.ReactNode;
   const mark = (
     <Link
       href="/dashboard"
-      className="flex items-center gap-2 text-xl font-bold tracking-tight text-white"
+      className="flex min-w-0 items-center gap-2 text-xl font-bold tracking-tight text-white"
       onClick={() => setOpen(false)}
     >
-      <ClipboardCheck className="text-blue-200 w-6 h-6" />
+      <ClipboardCheck className="shrink-0 text-blue-200 w-6 h-6" />
       <span>
         MTCS <span className="text-blue-200 font-medium">Inspect</span>
       </span>
@@ -55,11 +63,18 @@ export default function Layout({ children, title }: { children: React.ReactNode;
         : pendingCount
           ? "Waiting to sync"
           : "Online";
-  const sidebar = (
-    <aside className="flex flex-col h-full w-64 bg-[#182f59] text-white p-4">
-      <div className="pl-2 pt-2 pb-6">
-        {mark}
-        <p className="mt-3 text-xs text-blue-100/85">Midwest Training &amp; Consulting Services</p>
+  const sidebar = (mobile: boolean) => (
+    <aside className="flex h-full flex-col overflow-y-auto overscroll-contain text-white p-4">
+      <div className="pl-2 pb-5 md:pt-2 md:pb-6">
+        <div className="flex items-center justify-between gap-2">
+          {mark}
+          {mobile && (
+            <SheetClose aria-label="Close menu" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white/10">
+              <X size={22} />
+            </SheetClose>
+          )}
+        </div>
+        <p className="mt-1 md:mt-3 text-xs text-blue-100/85">Midwest Training &amp; Consulting Services</p>
       </div>
       <nav className="space-y-1 border-t border-white/15 pt-5">
         {nav.map(({ path, label, icon: Icon }) => {
@@ -83,7 +98,7 @@ export default function Layout({ children, title }: { children: React.ReactNode;
           );
         })}
       </nav>
-      <div className="mt-auto pt-5">
+      <div className="mt-auto min-w-0 pt-5">
         <div className="flex gap-2 items-center px-2 text-sm text-blue-100 mb-4">
           {offline ? <CloudOff size={17} /> : syncError ? <AlertCircle size={17} /> : <Cloud size={17} />}
           {status}
@@ -106,21 +121,29 @@ export default function Layout({ children, title }: { children: React.ReactNode;
     </aside>
   );
   return (
-    <div className="flex h-[100dvh] bg-background overflow-hidden">
-      <div className="hidden md:block shrink-0 overflow-y-auto bg-[#182f59]">{sidebar}</div>
-      <div className="md:hidden fixed top-0 left-0 right-0 z-40 mobile-header-safe flex items-center px-4 justify-between bg-[#182f59] text-white">
-        {mark}
-        <button className="w-11 h-11 grid place-items-center" aria-label="Open menu" onClick={() => setOpen(true)}>
-          <Menu size={23} />
-        </button>
-      </div>
+    <div className="app-frame relative flex flex-col md:flex-row bg-background overflow-hidden">
+      <div className="app-navigation hidden md:block w-64 shrink-0 bg-[#182f59]">{sidebar(false)}</div>
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="left" className="p-0 w-64 overflow-y-auto border-none bg-[#182f59] text-white">
+        <header className="md:hidden mobile-header-safe flex shrink-0 items-center justify-between bg-[#182f59] text-white">
+          {mark}
+          <SheetTrigger asChild>
+            <button className="w-11 h-11 shrink-0 grid place-items-center" aria-label="Open menu">
+              <Menu size={23} />
+            </button>
+          </SheetTrigger>
+        </header>
+        <SheetContent
+          side="left"
+          contained
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="app-navigation p-0 w-[min(20rem,88%)] border-none bg-[#182f59] text-white"
+        >
           <SheetTitle className="sr-only">Main menu</SheetTitle>
-          {sidebar}
+          {sidebar(true)}
         </SheetContent>
       </Sheet>
-      <main className="flex-1 min-w-0 overflow-y-auto main-content-safe">
+      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain main-content-safe">
         {(offline || pendingCount > 0 || syncError || syncing) && (
           <div
             role="status"
@@ -134,7 +157,7 @@ export default function Layout({ children, title }: { children: React.ReactNode;
             ) : (
               <RefreshCw size={17} className={syncing ? "animate-spin shrink-0" : "shrink-0"} />
             )}
-            <span className="flex-1 break-words">
+            <span className="min-w-0 flex-1 break-words">
               {status}
               {pendingCount > 0 ? " · " + pendingCount + " pending" : ""}
               {syncError
