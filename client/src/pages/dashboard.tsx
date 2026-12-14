@@ -17,6 +17,9 @@ import {
 } from "lucide-react";
 import Layout from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useStore } from "@/lib/store";
 import { useDeferredRows } from "@/hooks/use-deferred-rows";
 import { useToast } from "@/hooks/use-toast";
@@ -57,6 +60,8 @@ export default function DashboardPage() {
   const [dialog, setDialog] = useState<"schedule" | "new" | null>(null);
   const [today, setToday] = useState(() => format(new Date(), "yyyy-MM-dd"));
   const [client, setClient] = useState(0);
+  const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [, navigate] = useLocation();
   const { toast } = useToast();
   useEffect(() => {
@@ -173,13 +178,20 @@ export default function DashboardPage() {
   );
   const shown = list.filter((r) => r !== featured);
   const details = (id: number, edit = false) => navigate("/inspection/" + id + (edit ? "/edit" : ""));
-  async function remove(id: number, name: string) {
-    if (!confirm("Permanently delete " + name + " and its responses? This cannot be undone.")) return;
+  // Keep the confirmation tied to the selected record if a refresh reorders the drafts.
+  const target = deleteId === null ? undefined : rows.find(({ i }) => i.id === deleteId);
+  const deleteDisabled = (id: number) => offline || isPending(id) || deleting;
+  async function remove() {
+    if (!target || deleteDisabled(target.i.id)) return;
+    setDeleting(true);
     try {
-      await deleteInspection(id);
-      toast({ title: "Inspection deleted" });
+      await deleteInspection(target.i.id);
+      toast({ title: "Inspection deleted", description: target.name + " · " + target.displayDate });
     } catch {
-      toast({ title: "Could not delete inspection", variant: "destructive" });
+      toast({ title: "Could not delete inspection", description: "Check your connection and try again.", variant: "destructive" });
+    } finally {
+      setDeleting(false);
+      setDeleteId(null);
     }
   }
   return (
@@ -274,26 +286,21 @@ export default function DashboardPage() {
           </button>
         </div>
         {featured && (
-          <section className={panel + " p-3 sm:p-6"}>
-            <div className="flex justify-between gap-3 items-center">
-              <div className="min-w-0">
-                <div className="flex gap-2 flex-wrap items-center text-xs text-muted-foreground">
-                  <span className={blue}>
-                    <Clock3 size={14} />
-                    In progress
-                  </span>
-                  {featured.displayDate}
-                  {isPending(featured.i.id) && " · Pending sync"}
-                </div>
-                <h2 className="font-bold text-lg leading-tight sm:text-2xl mt-2">{featured.name}</h2>
-                {featured.subtitle && <p className="text-sm text-muted-foreground">{featured.subtitle}</p>}
+          <section className={panel + " grid grid-cols-1 items-center gap-x-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6"}>
+            <div className="min-w-0">
+              <div className="flex gap-2 flex-wrap items-center text-xs text-muted-foreground">
+                <span className={blue}>
+                  <Clock3 size={14} />
+                  In progress
+                </span>
+                {featured.displayDate}
+                {isPending(featured.i.id) && " · Pending sync"}
               </div>
-              <Button className="hidden sm:flex gap-6" onClick={() => details(featured.i.id, true)}>
-                Resume <ArrowRight />
-              </Button>
+              <h2 className="font-bold text-lg leading-tight sm:text-2xl mt-2">{featured.name}</h2>
+              {featured.subtitle && <p className="text-sm text-muted-foreground">{featured.subtitle}</p>}
             </div>
             {featured.markers.length > 0 && (
-              <div className="mt-3 sm:mt-4">
+              <div className="mt-3 sm:mt-4 sm:col-span-2">
                 <div className="flex flex-wrap gap-2 justify-between items-center text-sm mb-2">
                   <span>
                     <b>
@@ -327,9 +334,21 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-            <Button className="sm:hidden w-full mt-3" onClick={() => details(featured.i.id, true)}>
-              Resume <ArrowRight />
-            </Button>
+            <div className="mt-3 flex flex-wrap items-center gap-2 sm:col-start-2 sm:row-start-1 sm:mt-0">
+              <Button className="flex-1 sm:gap-6" onClick={() => details(featured.i.id, true)}>
+                Resume <ArrowRight />
+              </Button>
+              <Button
+                variant="outline"
+                className="px-3 text-red-700 dark:text-red-300"
+                aria-label={"Delete " + featured.name}
+                aria-haspopup="dialog"
+                disabled={deleteDisabled(featured.i.id)}
+                onClick={() => setDeleteId(featured.i.id)}
+              >
+                <Trash2 /> Delete
+              </Button>
+            </div>
           </section>
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -458,10 +477,11 @@ export default function DashboardPage() {
                     <ChevronRight className="hidden sm:block text-muted-foreground" size={16} />
                   </button>
                   <button
-                    disabled={offline || isPending(i.id)}
+                    disabled={deleteDisabled(i.id)}
                     className="p-3 min-w-11 min-h-11 text-muted-foreground hover:text-destructive disabled:opacity-40"
                     aria-label={"Delete " + name}
-                    onClick={() => remove(i.id, name)}
+                    aria-haspopup="dialog"
+                    onClick={() => setDeleteId(i.id)}
                   >
                     <Trash2 size={16} />
                   </button>
@@ -489,6 +509,31 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+      {target && (
+        <AlertDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteId(null); }}>
+          <AlertDialogContent className="app-dialog max-w-md rounded-xl bg-card p-5 [overflow-wrap:anywhere]">
+            <AlertDialogTitle>Delete inspection?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                <div className="rounded-lg bg-muted p-3">
+                  <p className="font-semibold text-foreground">{target.name}</p>
+                  <p className="mt-1">
+                    {target.displayDate} · {target.i.inspectorName}
+                    {admin && owner(target.i.userId) ? " · " + owner(target.i.userId) : ""}
+                  </p>
+                </div>
+                <p>This permanently deletes this inspection and its responses. The checklist and other inspections will stay available.</p>
+              </div>
+            </AlertDialogDescription>
+            <div className="flex flex-wrap justify-end gap-2">
+              <AlertDialogCancel className="mt-0" disabled={deleting}>Cancel</AlertDialogCancel>
+              <Button variant="destructive" disabled={deleteDisabled(target.i.id)} onClick={remove}>
+                <Trash2 /> {deleting ? "Deleting…" : "Delete inspection"}
+              </Button>
+            </div>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
       {dialog && <WorkDialog schedule={dialog === "schedule"} onClose={() => setDialog(null)} />}
     </Layout>
   );

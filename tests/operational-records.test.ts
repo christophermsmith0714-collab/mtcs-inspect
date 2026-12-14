@@ -101,6 +101,25 @@ describe("SPCC operational records", () => {
     expect((await request(app).patch(`/api/inspections/${id}`).set("Authorization", `Bearer ${token}`).send({ recordData: { ...complete, kind: "wrong" } })).status).toBe(400);
   });
 
+  it("deletes only the selected quarterly draft and preserves the checklist", async () => {
+    const type = "american_concrete_quarterly";
+    const template = storage.getTemplates().find(item => item.type === type)!;
+    const create = (inspectionDate: string) => request(app).post("/api/inspections")
+      .set("Authorization", `Bearer ${token}`).send({
+        templateId: template.id, inspectionName: template.name, inspectorName: "Inspector",
+        inspectionDate, recordData: blankRecord(type),
+      }).expect(201);
+    const kept = await create("2026-07-31");
+    const draft = await create("2026-10-31");
+    const url = `/api/inspections/${draft.body.id}`;
+    await request(app).delete(url).expect(401);
+    await request(app).delete(url).set("Authorization", `Bearer ${otherToken}`).expect(403);
+    await request(app).delete(url).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(storage.getInspection(draft.body.id)).toBeUndefined();
+    expect(storage.getInspection(kept.body.id)?.recordData).toEqual(blankRecord(type));
+    expect(storage.getTemplate(template.id)).toEqual(template);
+  });
+
   it("still requires facility details for existing SPCC inspections", async () => {
     const result = await request(app).post("/api/inspections").set("Authorization", `Bearer ${token}`).send({ templateId: 1, inspectorName: "Inspector", inspectionDate: "2026-10-26", facilityName: "" });
     expect(result.status).toBe(400);
