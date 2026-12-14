@@ -23,6 +23,18 @@ export default function Layout({ children, title }: { children: React.ReactNode;
   const { currentUser, logout, offline, pendingCount, syncError, syncing, syncNow } = useStore();
   const [location] = useHashLocation();
   const [open, setOpen] = useState(false);
+  // Fast autosaves already have an inline status. Don't move the questions
+  // under the inspector's finger on every response.
+  const uploading = pendingCount > 0 || syncing;
+  const [slowUpload, setSlowUpload] = useState(false);
+  useEffect(() => {
+    if (!uploading) {
+      setSlowUpload(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowUpload(true), 1000);
+    return () => window.clearTimeout(timer);
+  }, [uploading]);
   useEffect(() => {
     if (!open) return;
     const desktop = window.matchMedia("(min-width: 768px)");
@@ -144,7 +156,7 @@ export default function Layout({ children, title }: { children: React.ReactNode;
         </SheetContent>
       </Sheet>
       <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain main-content-safe">
-        {(offline || pendingCount > 0 || syncError || syncing) && (
+        {(offline || syncError || (uploading && slowUpload)) && (
           <div
             role="status"
             className={

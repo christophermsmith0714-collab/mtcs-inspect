@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { ChecklistHeading, checklistAnswerClass } from "@/components/checklist-style";
 import { useStore, type Inspection } from "@/lib/store";
+import { useDeferredRows } from "@/hooks/use-deferred-rows";
 import { useChecklistDraft } from "@/hooks/use-checklist-draft";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -64,6 +65,7 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
   const { toast } = useToast();
   const disabled = readOnly || busy;
   const quarterly = kind === "american_concrete_quarterly";
+  const [allSections, revealSections] = useDeferredRows(quarterly);
   const summary = quarterlySummary(record);
   const answered = record.checks.filter(check => check.answer).length;
   const recordId = draft.persistedId.current;
@@ -78,7 +80,12 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
   const setName = (value: string) => draft.update({ inspectionName: value }, true);
   const setInspector = (value: string) => draft.update({ inspectorName: value }, true);
   const setDate = (value: string) => draft.update({ inspectionDate: value }, true);
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "start" });
+  const jump = (id: string) => {
+    const scroll = () => document.getElementById(id)?.scrollIntoView({ block: "start" });
+    if (allSections) return scroll();
+    revealSections();
+    requestAnimationFrame(scroll);
+  };
 
   async function action(mode: "save" | "complete" | "pdf" | "back") {
     if (busy) return;
@@ -213,9 +220,7 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
       </CardContent></Card>
       {quarterly && <>
         <p className="rounded-lg bg-blue-50 dark:bg-blue-950/30 p-4 text-sm leading-relaxed">{quarterlyGuidance}</p>
-        <QuarterlyChecks checks={record.checks} disabled={disabled} onChange={(index, patch) => setRecord(previous => ({ ...previous,
-          checks: previous.checks.map((check, i) => i === index ? { ...check, ...patch } : check),
-        }))} />
+        <QuarterlyChecks allSections={allSections} checks={record.checks} disabled={disabled} onChange={draft.changeCheck} />
         <Card><CardContent className="p-4 space-y-2 text-sm">
           <h2 className="font-semibold">Quarterly closeout summary</h2>
           <p>{summary.count} deficiencies recorded</p>

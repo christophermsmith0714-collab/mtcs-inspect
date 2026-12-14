@@ -7,7 +7,7 @@ import { z } from "zod/v4";
 import { db, storage } from "./storage";
 import { findingAnswers, isChecklistAnswer } from "@shared/findings";
 import { insertInspectionSchema, type InspectionAnswer } from "@shared/schema";
-import { isRecordType, recordFacilityName, operationalRecordSchema, recordCompletionErrors } from "@shared/operational-records";
+import { isRecordType, recordFacilityName, operationalRecordSchema, recordCompletionErrors, visibleInspectionTemplates } from "@shared/operational-records";
 import { generateOperationalPDF } from "./operational-pdf";
 import { requireAuth, requireAdmin } from "./middleware";
 import { generatePDF } from "./pdf_node";
@@ -268,8 +268,17 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // TEMPLATES — authenticated users (read-only)
   // ═══════════════════════════════════════════════════════════════════════════
 
-  app.get("/api/templates", requireAuth, (_req, res) => {
-    res.json(storage.getTemplates());
+  app.get("/api/templates", requireAuth, (req, res) => {
+    const templates = storage.getTemplates();
+    if (req.query.includeQuestions !== "true") return res.json(templates);
+
+    // One authenticated download prepares the assigned checklists for offline use.
+    const user = storage.getUser(req.authUserId!);
+    if (!user) return res.status(404).json({ error: "User not found" });
+    const assigned = visibleInspectionTemplates(templates, safeUser(user));
+    const questions = assigned.filter(t => !isRecordType(t.type))
+      .map(t => ({ id: t.id, rows: storage.getQuestionsByTemplate(t.id) }));
+    res.json({ templates, questions });
   });
 
   app.get("/api/templates/:id/questions", requireAuth, (req, res) => {

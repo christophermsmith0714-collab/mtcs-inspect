@@ -41,6 +41,23 @@ beforeAll(async () => {
 }, 45000);
 
 describe("Shared finding rules and reporting", () => {
+  it("downloads only assigned question sets together at launch and preserves the template list API", async () => {
+    const url = "/api/templates?includeQuestions=true";
+    await request(app).get(url).expect(401);
+    const owner = storage.getAllUsers().find(u => u.name === "owner")!;
+    await storage.updateUser(owner.id, { assignedTemplates: JSON.stringify([monthly]) });
+    const list = await request(app).get("/api/templates").set("Authorization", auth).expect(200);
+    expect(Array.isArray(list.body)).toBe(true);
+    const client = await request(app).get(url).set("Authorization", auth).expect(200);
+    expect(client.body.templates).toEqual(list.body);
+    expect(client.body.questions).toEqual([{ id: monthly, rows: storage.getQuestionsByTemplate(monthly) }]);
+    const unassigned = await request(app).get(url).set("Authorization", other).expect(200);
+    expect(unassigned.body.questions).toEqual([]);
+    const all = await request(app).get(url).set("Authorization", admin).expect(200);
+    expect(all.body.questions.map((q: { id: number }) => q.id)).toEqual(expect.arrayContaining([monthly, spcc]));
+    expect(all.body.questions.some((q: { id: number }) => q.id === storage.getTemplates().find(t => t.type === "transfer_checklist")!.id)).toBe(false);
+  });
+
   it("recognizes reverse-worded stock prompts, blanks, overrides and information-only items", () => {
     const sw = storage.getQuestionsByTemplate(monthly);
     const oil = storage.getQuestionsByTemplate(spcc);

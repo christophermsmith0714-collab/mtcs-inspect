@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { format } from "date-fns";
 import {
@@ -161,7 +161,7 @@ function QuestionRow({ item, type, onChange, photoBusy, onPhoto }: {
     {!!response.photos.length && <div className="flex flex-wrap gap-3">
       {response.photos.map((src, i) => (
         <div key={i} className="grid justify-items-center">
-          <img src={src} alt={"Item " + number + ", photo " + (i + 1)} className="h-24 w-24 rounded-lg object-cover"/>
+          <img loading="lazy" decoding="async" src={src} alt={"Item " + number + ", photo " + (i + 1)} className="h-24 w-24 rounded-lg object-cover"/>
           <button className="flex min-h-11 items-center gap-1.5 text-sm text-destructive"
             disabled={photoBusy} aria-label={"Remove photo " + (i + 1) + " from item " + number}
             onClick={() => onChange({ photos: response.photos.filter((_, index) => index !== i) })}>
@@ -242,7 +242,8 @@ function ChecklistEditor({ initial, template, questions }: {
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const top = useRef<HTMLDivElement>(null);
-  const summary = summarizeChecklist(questions, record.answers, template.type);
+  const summary = useMemo(() => summarizeChecklist(questions, record.answers, template.type),
+    [questions, record.answers, template.type]);
   const active = summary.sections[section] ?? summary.sections[0];
   const completed = record.status === "completed";
   const pending = isPending(record.id);

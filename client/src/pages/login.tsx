@@ -38,20 +38,19 @@ function CompanyWordmark() {
 }
 
 export default function LoginPage() {
-  const { login } = useStore();
-  const [trusted, setTrusted] = useState(false);
+  const { login, currentUser } = useStore();
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState({ email: "", password: "" });
   const { toast } = useToast();
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (loading || currentUser) return;
+    const form = new FormData(e.currentTarget);
     setLoading(true);
     try {
-      await login(form.email, form.password, trusted);
+      await login(String(form.get("email")), String(form.get("password")), form.has("trusted"));
     } catch (err: any) {
       toast({ title: "Sign in failed", description: err.message, variant: "destructive" });
-    } finally {
       setLoading(false);
     }
   };
@@ -93,25 +92,25 @@ export default function LoginPage() {
               <CardDescription>Sign in to access your inspections</CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} aria-busy={loading} className="space-y-4">
                 <div>
                   <Label htmlFor="email">Email</Label>
-                  <Input id="email" data-testid="input-email" type="email" placeholder="you@company.com" value={form.email}
-                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))} required className="mt-1" />
+                  <Input id="email" data-testid="input-email" type="email" name="email" placeholder="you@company.com"
+                    autoComplete="username" autoCapitalize="none" spellCheck={false} readOnly={loading} required className="mt-1" />
                 </div>
                 <div>
                   <Label htmlFor="password">Password</Label>
-                  <Input id="password" data-testid="input-password" type="password" placeholder="••••••••" value={form.password}
-                    onChange={e => setForm(f => ({ ...f, password: e.target.value }))} required className="mt-1" />
+                  <Input id="password" data-testid="input-password" type="password" name="password" placeholder="••••••••"
+                    autoComplete="current-password" readOnly={loading} required className="mt-1" />
                 </div>
                 <label className="flex items-start gap-3 text-sm cursor-pointer">
-                  <input type="checkbox" className="mt-1 w-5 h-5 shrink-0 accent-primary" checked={trusted} onChange={e=>setTrusted(e.target.checked)} />
+                  <input type="checkbox" className="mt-1 w-5 h-5 shrink-0 accent-primary" name="trusted" disabled={loading} />
                   <span>Allow offline access on this private device for 8 hours
                     <span className="block text-xs text-muted-foreground mt-1">Reopen saved inspections without a connection. Sign back in to sync if you close this tab.</span>
                   </span>
                 </label>
                 <Button type="submit" className="w-full min-h-11" disabled={loading} data-testid="button-submit">
-                  {loading ? "Please wait..." : "Sign In"}
+                  {currentUser ? "Opening inspections…" : loading ? "Signing in…" : "Sign In"}
                 </Button>
                 <div className="text-center text-xs text-muted-foreground border-t border-border pt-3">
                   Don't have an account? Contact{" "}

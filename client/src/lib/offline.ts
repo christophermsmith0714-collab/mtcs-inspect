@@ -1,10 +1,14 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import type { Question, Template } from "./data";
 import { setTemplateCache } from "./data";
 import type { Inspection, User } from "./store";
 import { OfflineDatabase, accountKey } from "./offline-db";
 import { stage, upload, withPending, type NewDraft, type Pending } from "./offline-sync";
-import { apiRequest, getAuthToken, RequestError, setQuestionCache } from "./queryClient";
-import { isRecordType, visibleInspectionTemplates } from "@shared/operational-records";
+import { apiRequest, getAuthToken, queryClient, RequestError, setQuestionCache } from "./queryClient";
+import { workQuery } from "./work-query";
+import type { Work } from "@shared/work";
+
+type TemplateDownload = { templates: Template[]; questions: { id: number; rows: Question[] }[] };
 
 const offlineWarning = "Offline storage is unavailable. Reconnect before leaving this screen.";
 const loginWarning = "Sign out and sign back in to sync. Your queued inspections will stay on this device.";
@@ -93,6 +97,8 @@ export class FieldWorkspace {
 
   private writeQuestions = async (id: number, rows: Question[]) => {
     if (!this.active) return;
+    const prior = this.questionsByTemplate[id];
+    if (prior && replaceEqualDeep(prior, rows) === prior) return;
     this.questionsByTemplate = { ...this.questionsByTemplate, [id]: rows };
     this.emit();
     await this.cacheWrite(() => this.db.put("cache:questions:" + id, {id, rows}));
@@ -101,12 +107,13 @@ export class FieldWorkspace {
   async start() {
     setQuestionCache({ read: id => this.questionsByTemplate[id], write: this.writeQuestions });
     try {
-      const [templates, questions, records, drafts, aliases] = await Promise.all([
+      const [templates, questions, records, drafts, aliases, work] = await Promise.all([
         this.db.read<Template[]>("cache:templates"),
         this.db.all<{id:number;rows:Question[]}>("cache:questions:"),
         this.db.all<Inspection>(cache),
         this.db.all<Pending>(outbox),
         this.db.all<{id:number;serverId:number}>("cache:alias:"),
+        this.db.read<Work>("cache:work"),
       ]);
       if (!this.active) return;
       this.templates = templates ?? [];
@@ -115,6 +122,11 @@ export class FieldWorkspace {
       this.pending = new Map(drafts.map(d => [d.record.id, d]));
       this.aliases = new Map(aliases.map(a => [a.id, a.serverId]));
       this.inspections = withPending(records, drafts);
+      // Paint the saved counts alongside the saved inspections. The dashboard
+      // shares this request so it doesn't have to fetch work after mounting.
+      const options = workQuery(this.scope, this.offline || !this.token, this.pendingCount);
+      if (work) queryClient.setQueryData(options.queryKey, work, { updatedAt: 1 });
+      if (this.token && navigator.onLine && !this.pendingCount) void queryClient.prefetchQuery(options);
     } catch {
       this.durable = false;
       this.cacheError = offlineWarning;
@@ -140,10 +152,12 @@ export class FieldWorkspace {
     if (this.reconnecting || !this.active || this.sessionExpired || !this.token) return;
     this.reconnecting = true;
     try {
-      this.offline = false;
-      this.emit();
+      if (this.offline) {
+        this.offline = false;
+        this.emit();
+      }
       await Promise.all([this.loadTemplates(), this.loadInspections()]);
-      if (this.active && !this.offline) await this.syncNow();
+      if (this.active && !this.offline && (this.pendingCount || this.syncMessage)) await this.syncNow();
     } catch (error) {
       this.failed(error);
     } finally {
@@ -160,20 +174,33 @@ export class FieldWorkspace {
 
   loadTemplates = async () => {
     try {
-      const rows: Template[] = await (await this.send("GET", "/api/templates")).json();
+      const data: TemplateDownload = await (await this.send("GET", "/api/templates?includeQuestions=true")).json();
       if (!this.active) return;
-      this.templates = rows;
-      setTemplateCache(rows);
+      const templates = replaceEqualDeep(this.templates, data.templates);
+      const changed = data.questions.filter(({ id, rows }) => {
+        const prior = this.questionsByTemplate[id];
+        return !prior || replaceEqualDeep(prior, rows) !== prior;
+      });
+      // Share the fresh download with the editor and completed report.
+      for (const { id, rows } of data.questions) {
+        queryClient.setQueryData(["/api/templates/" + id + "/questions"], rows);
+      }
+      const updateTemplates = templates !== this.templates;
+      if (!updateTemplates && !changed.length && !this.questionError && !this.cacheError) return;
+      this.templates = templates;
+      setTemplateCache(templates);
+      if (changed.length) {
+        const next = { ...this.questionsByTemplate };
+        for (const { id, rows } of changed) next[id] = rows;
+        this.questionsByTemplate = next;
+      }
+      this.questionError = null;
       this.emit();
-      await this.cacheWrite(() => this.db.put("cache:templates", rows));
-      const templates = visibleInspectionTemplates(rows, this.user)
-        .filter(t => !isRecordType(t.type));
-      const results = await Promise.allSettled(templates.map(t =>
-        this.send("GET", "/api/templates/" + t.id + "/questions")));
-      this.questionError = results.some((r, i) => r.status === "rejected" && !this.questionsByTemplate[templates[i].id])
-        ? "Some checklists are unavailable offline. Reconnect to download them." : null;
-      this.emit();
-    } catch (err) { this.failed(err); }
+      await this.cacheWrite(() => this.db.saveTemplates(templates, this.cacheError ? data.questions : changed));
+    } catch (err) {
+      if (!networkFailure(err) && !this.sessionExpired) this.questionError = "Could not refresh the checklists.";
+      this.failed(err);
+    }
   };
 
   loadInspections = async () => {
@@ -183,6 +210,15 @@ export class FieldWorkspace {
       // A delayed refresh cannot replace an acknowledged save or delete.
       if (!this.active || start !== this.changeNumber) return;
       const records = rows.map(cleanInspection);
+      // IndexedDB returns keys in a different order from the API. Avoid repainting
+      // the dashboard or rewriting the photo history when nothing has changed.
+      if (!this.pendingCount && !this.cacheError && records.length === this.inspections.length) {
+        const previous = new Map(this.inspections.map(record => [record.id, record]));
+        if (records.every(record => {
+          const prior = previous.get(record.id);
+          return prior && replaceEqualDeep(prior, record) === prior;
+        })) return;
+      }
       this.inspections = withPending(records, [...this.pending.values()]);
       this.emit();
       await this.cacheWrite(() => this.db.replace(cache, records));

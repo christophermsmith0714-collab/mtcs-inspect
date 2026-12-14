@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { useLocation } from "wouter";
 import {
@@ -18,6 +18,7 @@ import {
 import Layout from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { useStore } from "@/lib/store";
+import { useDeferredRows } from "@/hooks/use-deferred-rows";
 import { useToast } from "@/hooks/use-toast";
 import { changeWork, startAt, useWork } from "@/lib/work";
 import { WorkDialog, templateIcon } from "@/components/work-dialogs";
@@ -50,6 +51,7 @@ export default function DashboardPage() {
     resolveInspectionId,
   } = useStore();
   const { data: work, isError } = useWork();
+  const [allRows] = useDeferredRows(inspections.length > 8);
   const [filter, setFilter] = useState<Tab>("All");
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<"schedule" | "new" | null>(null);
@@ -61,48 +63,67 @@ export default function DashboardPage() {
     const timer = setInterval(() => setToday(format(new Date(), "yyyy-MM-dd")), 60000);
     return () => clearInterval(timer);
   }, []);
+  const admin = currentUser?.role === "admin";
+  const ownerFilter = admin ? client : currentUser?.id;
+  const rows = useMemo(() => {
+    const resolved = new Set(work?.resolutions.map((r) => r.inspectionId + ":" + r.questionId));
+    const byTemplate = new Map(templates.map((t) => [t.id, t]));
+    return inspections
+      .filter((i) => !ownerFilter || i.userId === ownerFilter)
+      .sort(
+        (a, b) =>
+          (b.inspectionDate || "").localeCompare(a.inspectionDate || "") ||
+          (b.createdAt || "").localeCompare(a.createdAt || ""),
+      )
+      .map((i) => {
+        const template = byTemplate.get(i.templateId);
+        const name =
+          i.inspectionName?.trim() || i.facilityName?.trim() || template?.name?.trim() || "Inspection";
+        const type = template?.name || "Checklist";
+        const labels = [name, type, i.facilityName].map((value) => value?.trim()).filter(Boolean);
+        const subtitle = [...new Set(labels)].slice(1).join(" · ");
+        const record = i.recordData;
+        const answers = new Map(i.answers.map((a) => [a.questionId, a.answer]));
+        const inspectionId = resolveInspectionId(i.id);
+        const markers = record
+          ? record.checks.map((c) => (!c.answer ? 0 : 1))
+          : (questionsByTemplate[i.templateId] || []).map((q) => {
+              const answer = answers.get(q.id);
+              if (!answer) return 0;
+              if (!isFinding(q, answer, template?.type)) return 1;
+              return resolved.has(inspectionId + ":" + q.id) ? 1 : 2;
+            });
+        const quarterly = record?.kind === "american_concrete_quarterly" ? quarterlySummary(record) : null;
+        quarterly?.openNumbers.forEach((n) => (markers[n - 1] = 2));
+        const open = markers.filter((m) => m === 2).length;
+        const complete = i.status === "completed";
+        return {
+          i,
+          name,
+          type,
+          subtitle,
+          markers,
+          open,
+          complete,
+          displayDate: date(i.inspectionDate),
+          Icon: templateIcon(template?.type),
+        };
+      });
+  }, [inspections, templates, questionsByTemplate, work?.resolutions, resolveInspectionId, ownerFilter]);
+  const schedules = useMemo(
+    () =>
+      (work?.schedules || [])
+        .filter((s) => !ownerFilter || s.userId === ownerFilter)
+        .map((s) => ({ ...s, due: nextDue(s, inspections, today) }))
+        .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")),
+    [work?.schedules, inspections, today, ownerFilter],
+  );
   if (!currentUser) return null;
-  const admin = currentUser.role === "admin";
   const myTemplates = visibleInspectionTemplates(templates, currentUser);
-  const visible = (id: number) => (admin ? !client || client === id : id === currentUser.id);
   const owner = (id: number) => {
     const user = users.find((u) => u.id === id);
     return user?.company || user?.name || "";
   };
-  const rows = inspections
-    .filter((i) => visible(i.userId))
-    .sort(
-      (a, b) =>
-        (b.inspectionDate || "").localeCompare(a.inspectionDate || "") ||
-        (b.createdAt || "").localeCompare(a.createdAt || ""),
-    )
-    .map((i) => {
-      const template = templates.find((t) => t.id === i.templateId);
-      const name = i.inspectionName?.trim() || i.facilityName?.trim() || template?.name?.trim() || "Inspection";
-      const type = template?.name || "Checklist";
-      const labels = [name, type, i.facilityName].map((value) => value?.trim()).filter(Boolean);
-      const subtitle = [...new Set(labels)].slice(1).join(" · ");
-      const record = i.recordData;
-      const answers = new Map(i.answers.map((a) => [a.questionId, a.answer]));
-      const inspectionId = resolveInspectionId(i.id);
-      const markers = record
-        ? record.checks.map((c) => (!c.answer ? 0 : 1))
-        : (questionsByTemplate[i.templateId] || []).map((q) => {
-            const answer = answers.get(q.id);
-            if (!answer) return 0;
-            if (!isFinding(q, answer, template?.type)) return 1;
-            return work?.resolutions.some((r) => r.inspectionId === inspectionId && r.questionId === q.id) ? 1 : 2;
-          });
-      const quarterly = record?.kind === "american_concrete_quarterly" ? quarterlySummary(record) : null;
-      quarterly?.openNumbers.forEach((n) => (markers[n - 1] = 2));
-      const open = markers.filter((m) => m === 2).length;
-      const complete = i.status === "completed";
-      return { i, name, type, subtitle, markers, open, complete, Icon: templateIcon(template?.type) };
-    });
-  const schedules = (work?.schedules || [])
-    .filter((s) => visible(s.userId))
-    .map((s) => ({ ...s, due: nextDue(s, inspections, today) }))
-    .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
   const overdue = schedules.filter((s) => s.due && s.due < today);
   const drafts = rows.filter((r) => !r.complete);
   const open = rows.reduce((sum, r) => sum + r.open, 0);
@@ -110,7 +131,12 @@ export default function DashboardPage() {
     (r) => !r.i.recordData && r.i.answers.length && !questionsByTemplate[r.i.templateId],
   );
   const tabs = [
-    { name: "Overdue", count: work ? overdue.length : "–", icon: CalendarClock, tone: "text-red-700 bg-red-50" },
+    {
+      name: "Overdue",
+      count: work ? overdue.length : "–",
+      icon: CalendarClock,
+      tone: "text-red-700 bg-red-50",
+    },
     { name: "In progress", count: drafts.length, icon: Clock3, tone: "text-blue-700 bg-blue-50" },
     {
       name: "Completed",
@@ -132,20 +158,13 @@ export default function DashboardPage() {
   const matches = (...v: (string | undefined)[]) =>
     v.join(" ").toLowerCase().includes(search.trim().toLowerCase());
   const list = rows.filter(
-    ({ i, name, type, complete, open }) =>
+    ({ i, name, type, complete, open, displayDate }) =>
       (filter === "All" ||
         (filter === "In progress" && !complete) ||
         (filter === "Completed" && complete) ||
         (filter === "Open findings" && open)) &&
-      matches(
-        name,
-        type,
-        i.facilityName,
-        i.inspectorName,
-        i.inspectionDate,
-        date(i.inspectionDate),
-        owner(i.userId),
-      ),
+      (!search ||
+        matches(name, type, i.facilityName, i.inspectorName, i.inspectionDate, displayDate, owner(i.userId))),
   );
   const featured = filter === "All" && !search ? drafts[0] : null;
   const showSchedule = filter === "Overdue" || filter === "Schedule";
@@ -193,7 +212,9 @@ export default function DashboardPage() {
             )}
             <Button aria-label="New inspection" onClick={() => setDialog("new")} className="px-3">
               <Plus />
-              <span>New<span className="hidden min-[360px]:inline"> inspection</span></span>
+              <span>
+                New<span className="hidden min-[360px]:inline"> inspection</span>
+              </span>
             </Button>
           </div>
         </div>
@@ -261,13 +282,11 @@ export default function DashboardPage() {
                     <Clock3 size={14} />
                     In progress
                   </span>
-                  {date(featured.i.inspectionDate)}
+                  {featured.displayDate}
                   {isPending(featured.i.id) && " · Pending sync"}
                 </div>
                 <h2 className="font-bold text-lg leading-tight sm:text-2xl mt-2">{featured.name}</h2>
-                {featured.subtitle && (
-                  <p className="text-sm text-muted-foreground">{featured.subtitle}</p>
-                )}
+                {featured.subtitle && <p className="text-sm text-muted-foreground">{featured.subtitle}</p>}
               </div>
               <Button className="hidden sm:flex gap-6" onClick={() => details(featured.i.id, true)}>
                 Resume <ArrowRight />
@@ -291,7 +310,11 @@ export default function DashboardPage() {
                     </button>
                   )}
                 </div>
-                <div className="flex" style={{ gap: `min(4px, ${40 / featured.markers.length}%)` }} aria-hidden>
+                <div
+                  className="flex"
+                  style={{ gap: `min(4px, ${40 / featured.markers.length}%)` }}
+                  aria-hidden
+                >
                   {featured.markers.map((m, n) => (
                     <div
                       key={n}
@@ -384,7 +407,11 @@ export default function DashboardPage() {
                       className="p-3 min-w-11 min-h-11 text-muted-foreground hover:text-destructive"
                       aria-label={"Remove schedule for " + s.facility}
                       onClick={async () => {
-                        if (!confirm("Remove the schedule for " + s.facility + "? Saved inspections will remain."))
+                        if (
+                          !confirm(
+                            "Remove the schedule for " + s.facility + "? Saved inspections will remain.",
+                          )
+                        )
                           return;
                         try {
                           await changeWork("DELETE", "schedules/" + s.id);
@@ -398,8 +425,8 @@ export default function DashboardPage() {
                   </div>
                 );
               })
-            : shown.map(({ i, Icon, name, subtitle, open, complete }) => (
-                <div key={i.id} className="flex items-center px-2 sm:px-4 hover:bg-accent/40">
+            : (allRows ? shown : shown.slice(0, 8)).map(({ i, Icon, name, subtitle, open, complete, displayDate }) => (
+                <div key={i.id} className="flex items-center px-2 sm:px-4 hover:bg-accent/40 [content-visibility:auto] [contain-intrinsic-block-size:auto_104px]">
                   <button
                     className="text-left flex-1 flex flex-wrap items-center min-w-0 gap-2 py-3 px-2 sm:gap-3 sm:py-4"
                     onClick={() => details(i.id, !complete && filter !== "Open findings")}
@@ -411,7 +438,7 @@ export default function DashboardPage() {
                       <h3 className="font-semibold">{name}</h3>
                       {subtitle && <div className="text-sm text-muted-foreground">{subtitle}</div>}
                       <p className="text-xs mt-1 text-muted-foreground">
-                        {date(i.inspectionDate)} · {i.inspectorName}
+                        {displayDate} · {i.inspectorName}
                         {admin && owner(i.userId) ? " · " + owner(i.userId) : ""}
                       </p>
                     </div>

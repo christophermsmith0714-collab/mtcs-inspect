@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Answer } from "@/lib/data";
 import { blankAnswer } from "@/lib/checklist";
 import { useStore, type Inspection } from "@/lib/store";
-import { operationalRecordSchema } from "@shared/operational-records";
+import { operationalRecordSchema, type OperationalRecord } from "@shared/operational-records";
 
 export type SiteFields = Pick<Inspection,
   "inspectionName" | "facilityName" | "facilityAddress" | "inspectorName" | "inspectionDate" | "generalComments">;
@@ -78,7 +78,7 @@ export function useChecklistDraft(initial: Inspection) {
     };
   }, [flush]);
 
-  function update(patch: Partial<SiteFields> | Pick<Inspection, "answers"> | Pick<Inspection, "recordData">, typing = false) {
+  const update = useCallback((patch: Partial<SiteFields> | Pick<Inspection, "answers"> | Pick<Inspection, "recordData">, typing = false) => {
     const next = { ...latest.current, ...patch, status: "in_progress" as const, completedAt: null };
     latest.current = next;
     setRecord(next);
@@ -86,7 +86,15 @@ export function useChecklistDraft(initial: Inspection) {
     window.clearTimeout(timer.current);
     if (typing) timer.current = window.setTimeout(() => void flush().catch(() => {}), 250);
     else void flush().catch(() => {});
-  }
+  }, [flush]);
+
+  const changeCheck = useCallback((index: number, patch: Partial<OperationalRecord["checks"][number]>) => {
+    const recordData = latest.current.recordData;
+    if (!recordData) return;
+    const checks = recordData.checks.slice();
+    checks[index] = { ...checks[index], ...patch };
+    update({ recordData: { ...recordData, checks } }, true);
+  }, [update]);
 
   function changeResponse(questionId: number, patch: Partial<Omit<Answer, "questionId">>) {
     const answers = latest.current.answers.slice();
@@ -103,5 +111,5 @@ export function useChecklistDraft(initial: Inspection) {
     const { createdAt, ...payload } = latest.current;
     return save.current({ ...payload, id: persistedId.current || null, status: "completed", completedAt: new Date().toISOString() });
   }
-  return { record, state, flush, finish, update, changeResponse, persistedId };
+  return { record, state, flush, finish, update, changeResponse, changeCheck, persistedId };
 }

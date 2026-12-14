@@ -11,7 +11,6 @@ import { useStore } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Plus, ClipboardList, ChevronRight, Loader2, Upload, FileSpreadsheet, CheckCircle2, AlertCircle } from "lucide-react";
-import * as XLSX from "xlsx";
 
 export default function ChecklistsPage() {
   const [, navigate] = useHashLocation();
@@ -44,13 +43,16 @@ export default function ChecklistsPage() {
     setImportTargetId(""); setImportReplace(false); setImporting(false); setImportResult(null);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const data = new Uint8Array(evt.target!.result as ArrayBuffer);
-      const wb = XLSX.read(data, { type: "array" });
+    input.value = "";
+    setImporting(true);
+    try {
+      const [XLSX, data] = await Promise.all([import("xlsx"), new Response(file).arrayBuffer()]);
+      if (fileRef.current !== input) return; // The import dialog was closed or reopened.
+      const wb = XLSX.read(new Uint8Array(data), { type: "array" });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows: any[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
       if (rows.length === 0) { toast({ title: "Empty sheet", variant: "destructive" }); return; }
@@ -63,8 +65,15 @@ export default function ChecklistsPage() {
       setColQuestion(find(["question", "subcategory", "item", "text"]));
       setColRecommend(find(["recommend", "response", "action", "remedy"]));
       setImportStep("map");
-    };
-    reader.readAsArrayBuffer(file);
+    } catch {
+      if (fileRef.current === input) toast({
+        title: "Could not open the spreadsheet",
+        description: "Check your connection and Excel file, then try again.",
+        variant: "destructive",
+      });
+    } finally {
+      if (fileRef.current === input) setImporting(false);
+    }
   };
 
   const handleImport = async () => {
@@ -208,10 +217,10 @@ export default function ChecklistsPage() {
                     onClick={() => fileRef.current?.click()}
                   >
                     <Upload className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
-                    <div className="font-medium text-sm">Click to choose file</div>
+                    <div role="status" className="font-medium text-sm">{importing ? "Opening spreadsheet…" : "Click to choose file"}</div>
                     <div className="text-xs text-muted-foreground mt-1">.xlsx files only</div>
                   </div>
-                  <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFileChange} />
+                  <input ref={fileRef} disabled={importing} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFileChange} />
                 </div>
               )}
 

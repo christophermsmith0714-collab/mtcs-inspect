@@ -13,13 +13,17 @@ import type { ChecklistSummary } from "@/lib/checklist";
 import { apiRequest, getAuthToken } from "@/lib/queryClient";
 
 export function useInspectionQuestions(templateId?: number) {
+  const { currentUser, questionsByTemplate } = useStore();
   return useQuery<Question[]>({
     queryKey: ["/api/templates/" + templateId + "/questions"],
     enabled: !!templateId,
     networkMode: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    staleTime: 0,
+    // The workspace already fetched these rows at sign-in. After a cold
+    // relaunch, show the local copy while revalidating in the background.
+    placeholderData: templateId ? questionsByTemplate[templateId] : undefined,
+    staleTime: currentUser?.role === "admin" ? 0 : 60_000,
     retry: false,
     queryFn: async ({ queryKey }) => {
       const response = await apiRequest("GET", String(queryKey[0]));

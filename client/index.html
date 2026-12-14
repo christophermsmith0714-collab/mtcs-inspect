@@ -42,10 +42,8 @@
     <meta name="apple-mobile-web-app-title" content="MTCS Inspect" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300..700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
+    <!-- Preload the same local font that the service worker saves for offline launches. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="../node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2" />
   </head>
   <body>
     <div id="status-edge" aria-hidden="true"></div>

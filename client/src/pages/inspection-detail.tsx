@@ -93,7 +93,8 @@ export default function InspectionDetailPage({ inspectionId }: { inspectionId: n
       {summary.sections.map(({ name, rows }, section) => {
         const visible = rows.filter(row => !filtered || row.finding);
         if (!visible.length) return null;
-        return <section key={name} className="overflow-hidden rounded-xl border border-border bg-card">
+        return <section key={name} className="overflow-hidden rounded-xl border border-border bg-card [content-visibility:auto]"
+          style={{ containIntrinsicBlockSize: `auto ${visible.length * 110 + 48}px` }}>
           <h3 className="bg-blue-50 px-4 py-3 font-semibold text-primary dark:bg-blue-950/40">
             {String(section + 1).padStart(2, "0")} &nbsp; {name}
           </h3>
@@ -109,7 +110,7 @@ export default function InspectionDetailPage({ inspectionId }: { inspectionId: n
                 {!!response.photos.length && <div className="flex flex-wrap gap-2">{response.photos.map((src, i) => {
                   const caption = "Item " + number + " · Photo " + (i + 1);
                   return <button key={i} onClick={() => setPhoto({ src, caption })}>
-                    <img loading="lazy" className="h-20 w-20 rounded-lg object-cover" src={src} alt={caption}/>
+                    <img loading="lazy" decoding="async" className="h-20 w-20 rounded-lg object-cover" src={src} alt={caption}/>
                   </button>;
                 })}</div>}
                 {finding && <FindingCloseout inspectionId={inspection.id} questionId={question.id}/>}

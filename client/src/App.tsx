@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Switch, Route, Router } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -53,21 +54,28 @@ function ChecklistRoute({ params }: { params: { id: string } }) {
   return <ChecklistBuilderPage key={params.id} templateId={Number(params.id)} />;
 }
 
+function Opening() {
+  return (
+    <div className="min-h-[100dvh] flex items-center justify-center" role="status">
+      <span className="sr-only">Opening inspections…</span>
+      <Loader2 className="w-8 h-8 animate-spin text-primary launch-spinner" />
+    </div>
+  );
+}
+
+// Keep the form mounted through an interactive sign-in. Restoring a session
+// should never flash the sign-in form while the workspace is being opened.
+function SessionEntry() {
+  const { currentUser } = useStore();
+  const [restoring] = useState(!!currentUser);
+  return restoring && currentUser ? <Opening /> : <LoginPage />;
+}
+
 function AppRoutes() {
   const { currentUser, authReady, inspectionsReady } = useStore();
 
-  // Still checking if the stored token is valid — don't flash login page
-  if (!authReady || (currentUser && !inspectionsReady)) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!currentUser) {
-    return <LoginPage />;
-  }
+  if (!authReady) return <Opening />;
+  if (!currentUser || !inspectionsReady) return <SessionEntry />;
 
   return (
     <Switch>

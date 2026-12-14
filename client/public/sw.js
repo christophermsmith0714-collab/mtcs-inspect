@@ -19,7 +19,9 @@ async function storeShell(response) {
   // must leave the previous bootable shell intact.
   await Promise.all([...files].map(async url => {
     if (await cache.match(url)) return;
-    const file = await fetch(url, { cache: "reload" });
+    // Vite changes the URL whenever the contents change. Reuse the files
+    // the browser just fetched on the first visit.
+    const file = await fetch(url);
     if (!file.ok || file.headers.get("content-type")?.includes("text/html")) throw new Error("Missing asset");
     await cache.put(url, file);
   }));
@@ -50,20 +52,29 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (request.mode === "navigate" && ["/", "/index.html"].includes(url.pathname)) {
-    // Always check for a new release when connected. Resolve from the shell
-    // on timeouts, network failures and temporary error pages.
+    // Give fresh releases a head start. On slow links open the saved shell
+    // while the complete update is prepared for the next launch.
+    const saved = caches.open(CACHE).then(cache => cache.match("/")).catch(() => undefined);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
     const remote = fetch(request, {signal:controller.signal}).finally(() => clearTimeout(timer));
-    const upgrade = remote.then(response => storeShell(response.clone()));
-    event.waitUntil(upgrade.catch(() => {}));
-    event.respondWith((async () => {
-      try {
-        const response = await remote;
-        if (response.ok && response.headers.get("content-type")?.includes("text/html")) return response;
-      } catch {}
-      return (await caches.open(CACHE)).match("/").then(r => r || Response.error());
-    })());
+    const update = remote.then(response => {
+      if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) return;
+      const copy = response.clone();
+      const tag = response.headers.get("etag");
+      return saved.then(cached => {
+        if (tag && tag === cached?.headers.get("etag")) return;
+        return storeShell(copy);
+      });
+    });
+    event.waitUntil(update.catch(() => {}));
+    const online = remote.then(response =>
+      response.ok && response.headers.get("content-type")?.includes("text/html") ? response : undefined
+    ).catch(() => undefined);
+    const fallback = new Promise(resolve => setTimeout(() => resolve(saved), 300));
+    event.respondWith((async () =>
+      await Promise.race([online, fallback]) || await saved || await online || Response.error()
+    )());
   } else if (asset(url.pathname) || PUBLIC.includes(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);

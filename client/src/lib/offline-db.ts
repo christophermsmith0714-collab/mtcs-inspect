@@ -63,6 +63,16 @@ export class OfflineDatabase {
     });
   }
 
+  // Commit the template list and changed question sets together. Individual
+  // question keys remain compatible with older offline installs.
+  saveTemplates(templates: unknown[], questions: { id: number; rows: unknown[] }[]) {
+    return this.transact("readwrite", s => {
+      s.put(templates, this.prefix + "cache:templates");
+      for (const entry of questions) s.put(entry, this.prefix + "cache:questions:" + entry.id);
+      return () => {};
+    });
+  }
+
   // Each inspection gets its own row so saving one photo never has to rewrite
   // the entire history. Replace the server snapshot without touching outbox rows.
   replace(group: string, values: Array<{ id: number }>) {
