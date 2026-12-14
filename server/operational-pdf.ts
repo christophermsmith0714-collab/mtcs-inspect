@@ -72,11 +72,6 @@ export async function generateOperationalPDF(data: {
   if (record.kind === "controlled_drainage") { section(0); section(1); rows(); section(2); section(3); }
   if (record.kind === "american_concrete_quarterly") {
     const summary = quarterlySummary(record);
-    report.summary([
-      { label: "Checks answered", value: `${record.checks.filter(check => check.answer).length} / ${record.checks.length}` },
-      { label: "Findings", value: String(summary.count) },
-      { label: "Open actions", value: String(summary.openNumbers.length), caution: summary.openNumbers.length > 0 },
-    ]);
     if (summary.openNumbers.length) report.paragraph("Follow up on " + (summary.openNumbers.length === 1 ? "check " : "checks ") + summary.openNumbers.join(", ") + ".", true);
     report.paragraph("Routine Quarterly Inspection Checklist", true);
     report.paragraph(quarterlyGuidance);
