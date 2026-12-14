@@ -12,8 +12,28 @@
     <meta name="theme-color" content="#182f59" />
     <!-- Paint the phone's top edge before the app or web fonts load. -->
     <style>
-      :root { --mtcs-navy: #182f59; }
-      @media screen { html, body { background-color: var(--mtcs-navy); } }
+      :root {
+        --mtcs-navy: #182f59;
+        --safe-top: env(safe-area-inset-top, 0px);
+      }
+      @media screen {
+        html, body { background-color: var(--mtcs-navy); }
+        #status-edge {
+          position: fixed;
+          inset: 0 0 auto;
+          height: var(--safe-top);
+          background-color: var(--mtcs-navy);
+          pointer-events: none;
+          z-index: 101;
+        }
+      }
+      /* iOS can reserve the status area itself and report a zero inset.
+         Keep a solid edge taller than 10px for WebKit to sample at launch. */
+      @supports (-webkit-touch-callout: none) {
+        @media screen and (display-mode: standalone) and (orientation: portrait) {
+          #status-edge { min-height: 12px; }
+        }
+      }
     </style>
     <meta name="mobile-web-app-capable" content="yes" />
 
@@ -28,6 +48,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300..700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
   </head>
   <body>
+    <div id="status-edge" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

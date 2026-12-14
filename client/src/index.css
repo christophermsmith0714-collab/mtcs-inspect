@@ -4,7 +4,6 @@
 
 @layer base {
   :root {
-    --safe-top: env(safe-area-inset-top, 0px);
     --safe-right: env(safe-area-inset-right, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
@@ -137,18 +136,6 @@
 
 /* Keep the header, menu and backdrop on the same canvas in standalone iOS.
    The panels paint to the edges. Only their content needs to clear the insets. */
-@media screen {
-  /* Installed apps can extend under the clock, even during loading and dialogs. */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0 0 auto;
-    height: var(--safe-top);
-    background-color: var(--mtcs-navy);
-    z-index: 101;
-    pointer-events: none;
-  }
-}
 .app-frame {
   height: 100vh;
   height: 100dvh;
