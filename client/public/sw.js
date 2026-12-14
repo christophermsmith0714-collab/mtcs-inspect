@@ -1,7 +1,7 @@
 // Cache only the public app shell. Authenticated data belongs to the
 // signed-in user's IndexedDB workspace and never enters shared Cache Storage.
 const CACHE = "mtcs-shell-v2";
-const PUBLIC = ["/manifest.json", "/mtcs-logo.jpeg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
+const PUBLIC = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
 const asset = path => /^\/assets\/[\w.-]+\.(?:js|css|woff2?)$/.test(path);
 
 async function storeShell(response) {

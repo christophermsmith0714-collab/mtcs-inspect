@@ -7,6 +7,36 @@ import { useToast } from "@/hooks/use-toast";
 import { useStore } from "@/lib/store";
 import { ClipboardCheck, Droplets, ShieldCheck } from "lucide-react";
 
+// Keep the lettering together at every size, including with offline fallback fonts.
+function CompanyWordmark() {
+  return (
+    <svg
+      role="img"
+      aria-label="Midwest Training & Consulting Services — Compliance Made Easy"
+      viewBox="0 0 336 96"
+      className="mx-auto w-full max-w-[19rem] text-[#192f59] dark:text-white lg:mx-0 lg:max-w-[22rem] lg:text-white"
+      fontFamily="Arial, Helvetica, sans-serif"
+      fill="currentColor"
+    >
+      <g fontWeight="700">
+        <text x="0" y="24" fontSize="30" textLength="335" lengthAdjust="spacingAndGlyphs">
+          MIDWEST TRAINING &amp;
+        </text>
+        <text
+          x="0" y="56" fontSize="28" textLength="335" lengthAdjust="spacingAndGlyphs"
+          className="fill-[#2169b5] dark:fill-[#85c5ff] lg:fill-[#85c5ff]"
+        >
+          CONSULTING SERVICES
+        </text>
+      </g>
+      <path d="M1 69H335" stroke="currentColor" strokeOpacity=".35" />
+      <text x="168" y="92" textAnchor="middle" fontSize="13" letterSpacing="3.6" fillOpacity=".9">
+        COMPLIANCE MADE EASY
+      </text>
+    </svg>
+  );
+}
+
 export default function LoginPage() {
   const { login } = useStore();
   const [trusted, setTrusted] = useState(false);
@@ -27,20 +57,16 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex">
-      {/* Left panel */}
-      <div className="hidden lg:flex flex-col w-[420px] p-12 justify-between" style={{ background: 'linear-gradient(160deg, #1e2d5e 0%, #2a3d7a 100%)' }}>
-        <div>
-          {/* Logo */}
-          <div className="mb-10">
-            <img src="/mtcs-logo.jpeg" alt="Midwest Training and Consulting Services" className="w-56 h-20 object-cover rounded-xl" style={{ background: 'white', padding: '10px' }} />
-          </div>
-          <h2 className="text-3xl font-bold mb-4 leading-tight" style={{ color: '#ffffff' }}>Environmental Compliance Made Simple</h2>
+    <div className="flex min-h-screen flex-col justify-center gap-6 bg-background px-5 py-6 sm:gap-8 lg:flex-row lg:gap-0 lg:p-0">
+      <div className="lg:flex lg:w-[clamp(420px,36vw,480px)] lg:flex-col lg:justify-between lg:gap-12 lg:bg-gradient-to-br lg:from-[#142b52] lg:to-[#234579] lg:p-12">
+        <CompanyWordmark />
+        <div className="hidden lg:block">
+          <h2 className="text-balance text-3xl font-bold mb-4 leading-tight" style={{ color: '#ffffff' }}>Environmental Compliance Made Simple</h2>
           <p className="text-base leading-relaxed" style={{ color: 'rgba(255,255,255,0.75)' }}>
             Monthly SPCC and stormwater inspections, documented digitally. Yes/No questions and comments — all in one place.
           </p>
         </div>
-        <div className="space-y-4">
+        <div className="hidden space-y-4 lg:block">
           {[
             { icon: ShieldCheck, title: "SPCC Inspections", desc: "Monthly inspections and transfer records" },
             { icon: Droplets, title: "Stormwater Inspections", desc: "MSGP/SWPPP monthly inspection documentation" },
@@ -59,17 +85,8 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* Right panel */}
-      <div className="flex-1 flex items-center justify-center p-6">
+      <div className="flex items-center justify-center lg:flex-1 lg:p-6">
         <div className="w-full max-w-md">
-          <div className="lg:hidden flex items-center gap-3 mb-8">
-            <img src="/mtcs-logo.jpeg" alt="MTCS" className="w-10 h-10 rounded-lg object-contain" style={{ background: 'white', padding: '2px', border: '1px solid #e2e8f0' }} />
-            <div>
-              <div className="font-bold text-sm leading-tight" style={{ color: '#1e2d5e' }}>Midwest Training &</div>
-              <div className="font-bold text-sm" style={{ color: '#4a90d9' }}>Consulting Services</div>
-            </div>
-          </div>
-
           <Card className="shadow-lg">
             <CardHeader className="pb-4">
               <CardTitle className="text-xl">Welcome back</CardTitle>
@@ -98,7 +115,7 @@ export default function LoginPage() {
                 </Button>
                 <div className="text-center text-xs text-muted-foreground border-t border-border pt-3">
                   Don't have an account? Contact{" "}
-                  <a href="mailto:chris@midwest-training.com" className="text-primary font-medium hover:underline">
+                  <a href="mailto:chris@midwest-training.com" className="inline-block text-primary font-medium hover:underline">
                     chris@midwest-training.com
                   </a>
                 </div>
