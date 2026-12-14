@@ -30,7 +30,8 @@ self.addEventListener("install", event => {
   event.waitUntil((async () => {
     await storeShell(await fetch("/", {cache:"reload"}));
     const cache = await caches.open(CACHE);
-    await Promise.all(PUBLIC.map(url => cache.add(url).catch(() => {})));
+    // Refresh the manifest and icons even when their public URLs stay the same.
+    await Promise.all(PUBLIC.map(url => cache.add(new Request(url, { cache: "reload" })).catch(() => {})));
     await self.skipWaiting();
   })());
 });

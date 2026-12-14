@@ -121,10 +121,10 @@ export default function Layout({ children, title }: { children: React.ReactNode;
     </aside>
   );
   return (
-    <div className="app-frame relative flex flex-col md:flex-row bg-background overflow-hidden">
-      <div className="app-navigation hidden md:block w-64 shrink-0 bg-[#182f59]">{sidebar(false)}</div>
+    <div className="app-frame relative flex flex-col md:flex-row bg-background">
+      <div className="app-navigation hidden md:block w-64 shrink-0">{sidebar(false)}</div>
       <Sheet open={open} onOpenChange={setOpen}>
-        <header className="md:hidden mobile-header-safe flex shrink-0 items-center justify-between bg-[#182f59] text-white">
+        <header className="md:hidden mobile-header-safe flex shrink-0 items-center justify-between text-white">
           {mark}
           <SheetTrigger asChild>
             <button className="w-11 h-11 shrink-0 grid place-items-center" aria-label="Open menu">
@@ -137,7 +137,7 @@ export default function Layout({ children, title }: { children: React.ReactNode;
           contained
           showCloseButton={false}
           aria-describedby={undefined}
-          className="app-navigation p-0 w-[min(20rem,88%)] border-none bg-[#182f59] text-white"
+          className="app-navigation p-0 w-[min(20rem,88%)] border-none text-white"
         >
           <SheetTitle className="sr-only">Main menu</SheetTitle>
           {sidebar(true)}

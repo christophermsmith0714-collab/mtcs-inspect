@@ -4,8 +4,8 @@
   "description": "MTCS field inspections, reports and offline drafts for SPCC, stormwater and tank checklists.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f2f6fa",
-  "theme_color": "#192f59",
+  "background_color": "#182f59",
+  "theme_color": "#182f59",
   "orientation": "portrait-primary",
   "icons": [
     {

@@ -84,12 +84,15 @@
     padding: 0;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
     font-family: 'DM Sans', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     min-height: 100dvh;
     line-height: 1.6;
+  }
+  #root {
+    @apply bg-background;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: 'DM Sans', system-ui, sans-serif;
@@ -134,14 +137,34 @@
 
 /* Keep the header, menu and backdrop on the same canvas in standalone iOS.
    The panels paint to the edges. Only their content needs to clear the insets. */
+@media screen {
+  /* Installed apps can extend under the clock, even during loading and dialogs. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--safe-top);
+    background-color: var(--mtcs-navy);
+    z-index: 101;
+    pointer-events: none;
+  }
+}
 .app-frame {
   height: 100vh;
   height: 100dvh;
+  /* Clip the drawer without making this a scroll container for the sticky header. */
+  overflow: hidden;
+  overflow: clip;
 }
 .app-navigation {
+  background-color: var(--mtcs-navy);
   padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
 }
 .mobile-header-safe {
+  /* Give WebKit an opaque, full-width header to tint the browser chrome. */
+  position: sticky;
+  top: 0;
+  background-color: var(--mtcs-navy);
   padding: var(--safe-top) calc(1rem + var(--safe-right)) 0 calc(1rem + var(--safe-left));
   min-height: calc(3.5rem + var(--safe-top));
 }
@@ -165,13 +188,13 @@
 }
 @media (min-width: 768px) {
   .main-content-safe {
-    border-top: var(--safe-top) solid #182f59;
+    border-top: var(--safe-top) solid var(--mtcs-navy);
     padding-left: 0;
   }
 }
 .sign-in-screen {
   min-height: 100dvh;
-  border-top: var(--safe-top) solid #182f59;
+  border-top: var(--safe-top) solid var(--mtcs-navy);
   padding-bottom: calc(1.5rem + var(--safe-bottom));
 }
 @media (min-width: 1024px) {
