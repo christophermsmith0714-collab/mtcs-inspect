@@ -83,6 +83,7 @@ describe("SPCC operational records", () => {
     expect(created.body.facilityName).toBe(recordFacilityName(type)); expect(created.body.facilityAddress).toBe("");
     expect((await request(app).patch(`/api/inspections/${id}`).set("Authorization", `Bearer ${token}`).send({ status: "completed" })).status).toBe(400);
     const complete = completedRecord(type);
+    if (type === "transfer_checklist") complete.checks[4] = { answer: "", comments: "No access today" };
     const saved = await request(app).patch(`/api/inspections/${id}`).set("Authorization", `Bearer ${token}`).send({ recordData: complete, status: "completed" });
     expect(saved.status).toBe(200); expect(saved.body.status).toBe("completed"); expect(saved.body.completedAt).toBeTruthy();
     const loaded = await request(app).get(`/api/inspections/${id}`).set("Authorization", `Bearer ${token}`);
@@ -116,10 +117,18 @@ describe("record input and completion rules", () => {
     }
     record.rows.push(blankRow(transferColumns)); expect(recordCompletionErrors(record).length).toBeGreaterThan(0);
   });
-  it("requires all 14 checks, accepts N/A, and preserves comments", () => {
+  it("allows skipped transfer checks while requiring one response and sign-off", () => {
     const record = completedRecord("transfer_checklist");
-    expect(record.checks).toHaveLength(14); expect(recordCompletionErrors(record)).toEqual([]);
-    record.checks[4].answer = ""; expect(recordCompletionErrors(record)).toContain("Check 5");
+    expect(record.checks).toHaveLength(14);
+    expect(recordCompletionErrors(record)).toEqual([]);
+    for (const check of record.checks) check.answer = "";
+    expect(recordCompletionErrors(record)).toEqual(["At least one transfer check (Yes, No or N/A)"]);
+    for (const answer of ["yes", "no", "n/a"] as const) {
+      record.checks[4].answer = answer;
+      expect(recordCompletionErrors(record)).toEqual([]);
+    }
+    record.fields.signature = "";
+    expect(recordCompletionErrors(record)).toContain("Inspector signature (typed name)");
     expect(operationalRecordSchema.safeParse({ ...record, checks: [] }).success).toBe(false);
   });
   it("keeps disposition optional but requires each added entry to be completed", () => {

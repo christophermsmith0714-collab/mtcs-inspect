@@ -79,7 +79,7 @@ export default function InspectionDetailPage({ inspectionId }: { inspectionId: n
         </div>
         <ChecklistProgress summary={summary}/>
         {summary.missing.length > 0 && <p className="text-sm text-muted-foreground">
-          {summary.missing.length} {template.type === "tank" ? "not checked" : "without Yes or No"}. These items are omitted from the PDF.
+          {summary.missing.length} {completed ? "skipped" : "unanswered"}. Only questions answered Yes or No appear in the PDF.
         </p>}
         {inspection.generalComments && <p className="whitespace-pre-wrap border-t pt-3 text-sm">{inspection.generalComments}</p>}
         <ReportActions record={inspection} summary={summary} template={template} />
@@ -102,7 +102,7 @@ export default function InspectionDetailPage({ inspectionId }: { inspectionId: n
               <article key={question.id} className="space-y-2 p-4 md:p-5">
                 <p className="flex gap-3 font-medium"><span className="mt-0.5 text-sm text-muted-foreground">{String(number).padStart(2, "0")}</span>{question.questionText}</p>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="rounded-md bg-muted px-2 py-1 font-semibold">{response.answer.toUpperCase() || "Unanswered"}</span>
+                  <span className="rounded-md bg-muted px-2 py-1 font-semibold">{response.answer.toUpperCase() || (completed ? "Skipped" : "Unanswered")}</span>
                   {finding && <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-100 px-2 py-1 font-medium text-amber-900"><Flag size={14}/> Finding</span>}
                 </div>
                 {response.comments && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{response.comments}</p>}

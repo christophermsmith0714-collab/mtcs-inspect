@@ -9,7 +9,8 @@ Only a database with no users requires `ADMIN_INITIAL_PASSWORD` to create the in
 ## Inspections and findings
 
 - Open **New inspection** or **Resume** an unfinished inspection. A change to a finished checklist reopens it as a draft. Downloading a report leaves its status unchanged.
-- In **Review report**, check any unanswered items. Standard checklists allow intentional omissions after acknowledgment. Answer or remove notes and photos on omitted items before completing. Tank reports require a Yes or No for all questions. Quarterly inspections use their own review and sign-off fields.
+- Leave questions blank to skip them. Tap a selected answer again to clear it. On SPCC, stormwater, custom and tank checklists, answer at least one question Yes or No, then select **Review report** and **Complete inspection**. Skipped questions and their notes and photos stay in the app and are left out of the PDF.
+- Transfer checklists accept Yes, No or N/A for at least one check. You can leave other checks blank. Transfer and quarterly records keep their required fields and sign-offs.
 - For a standard checklist, open the saved inspection to close a finding. Enter the work performed. The dashboard counts open items separately from completed reports. Editing that finding's answer, comments or photos reopens it. For quarterly findings, use the corrective action and closeout date in the quarterly form.
 - Administrators can choose the answer that signals a finding for each checklist item, or set the item to neutral. Check any custom or reworded questions. Original monthly stormwater items 3 and 11 and the stock SPCC vegetation question use Yes as the finding. Reports use the recommendation stored with the question.
 

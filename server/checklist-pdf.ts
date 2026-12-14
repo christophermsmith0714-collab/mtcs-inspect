@@ -1,5 +1,4 @@
-import { findingRule, isFinding, type FindingQuestion } from "@shared/findings";
-import { tankChecklistComplete } from "@shared/tank";
+import { findingRule, isChecklistAnswer, isFinding, type FindingQuestion } from "@shared/findings";
 import { MtcsReport, reportColors, reportDate } from "./mtcs-pdf";
 
 export type FindingResolution = { questionId: number; closedBy: string; closedAt: string; note: string };
@@ -30,7 +29,7 @@ export function checklistReport(data: ChecklistPdfData) {
     const finding = isFinding(question, answer, data.templateType);
     return {
       question, response, number: index + 1,
-      included: answer === "yes" || answer === "no",
+      included: isChecklistAnswer(answer),
       finding,
       recommendation: finding ? question.recommendResponse?.trim() : undefined,
       resolution: resolved.get(question.id),
@@ -42,9 +41,7 @@ export function checklistReport(data: ChecklistPdfData) {
   const included = all.filter(item => item.included);
   const omitted = all.filter(item => !item.included);
   const findings = included.filter(item => item.finding);
-  const draft = (data.draft ?? (!data.completedAt || omitted.length > 0)) || included.length === 0 ||
-    (data.templateType === "tank" && !tankChecklistComplete(data.questions, data.answers)) ||
-    omitted.some(item => item.notes || item.photos.length);
+  const draft = (data.draft ?? !data.completedAt) || included.length === 0;
   return { included, omitted, findings, draft };
 }
 

@@ -6,7 +6,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { tankChecklistComplete } from "../shared/tank";
 import { tankQuestions } from "../shared/tank-checklist";
 
 let storage: typeof import("../server/storage").storage;
@@ -89,10 +88,22 @@ describe("Tank checklist persistence and access", () => {
     expect((await request(app).get(`/api/inspections/${inspectionId}`)).status).toBe(401);
     expect((await request(app).patch(`/api/inspections/${inspectionId}`).set("Authorization", `Bearer ${otherToken}`).send({ generalComments: "Change" })).status).toBe(403);
   });
-  it("keeps an unanswered checklist from being marked complete", async () => {
-    const result = await request(app).patch(`/api/inspections/${inspectionId}`).set("Authorization", `Bearer ${token}`).send({ status: "completed" });
-    expect(result.status).toBe(400);
+  it("allows a partial tank checklist but reopens it when the only response is cleared", async () => {
+    const url = `/api/inspections/${inspectionId}`;
+    const auth = `Bearer ${token}`;
+    const finish = () => request(app).patch(url).set("Authorization", auth).send({ status: "completed" });
+    const save = (answer: string) => request(app).post(url + "/answers").set("Authorization", auth)
+      .send({ answers: [{ questionId: questions[0].id, answer, comments: "Existing observation", photos: [] }] });
+    await save("").expect(200);
+    await finish().expect(400);
+    await save("no").expect(200);
+    const completed = await finish().expect(200);
+    expect(completed.body.status).toBe("completed");
+    expect(completed.body.completedAt).toBeTruthy();
+    expect(storage.getAnswersByInspection(inspectionId)).toHaveLength(1);
+    await save("").expect(200);
     expect(storage.getInspection(inspectionId)?.status).toBe("in_progress");
+    await finish().expect(400);
   });
   it("persists YES/NO responses and optional notes without requiring extra fields", async () => {
     const answers = questions.map((q, i) => ({
@@ -141,17 +152,5 @@ describe("Tank checklist persistence and access", () => {
     expect(result.status).toBe(200);
     expect(storage.getInspection(inspectionId)?.status).toBe("in_progress");
     expect(storage.getInspection(inspectionId)?.completedAt).toBeNull();
-  });
-});
-
-describe("Tank completion rules", () => {
-  const qs = [{ id: 1 }, { id: 2 }];
-  it("does not count missing responses, N/A, or an empty checklist as complete", () => {
-    expect(tankChecklistComplete(qs, [{ questionId: 1, answer: "yes" }])).toBe(false);
-    expect(tankChecklistComplete(qs, [{ questionId: 1, answer: "yes" }, { questionId: 2, answer: "n/a" }])).toBe(false);
-    expect(tankChecklistComplete([], [])).toBe(false);
-  });
-  it("accepts YES and NO without requiring comments or tank metadata", () => {
-    expect(tankChecklistComplete(qs, [{ questionId: 1, answer: "yes" }, { questionId: 2, answer: "no" }])).toBe(true);
   });
 });

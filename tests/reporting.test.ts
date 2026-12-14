@@ -80,13 +80,30 @@ describe("Shared finding rules and reporting", () => {
     expect(email.filename).toContain("_DRAFT");
     expect(email.html).toContain("1 finding");
     expect(email.html).toContain("&lt;example&gt;");
-    expect(reportEmail({ ...payload, templateType:"tank", draft:false }).subject).toContain("Draft");
+    expect(reportEmail({ ...payload, templateType:"tank", draft:true }).subject).toContain("Draft");
     send.mockResolvedValueOnce({data:null,error:{message:"Provider declined"}});
     const response = await request(app).post("/api/generate-pdf").set("Authorization", auth).send(payload).expect(200);
     expect(response.body.emailSent).toBe(false);
     expect(response.body.emailError).toBe("Provider declined");
     expect(send).toHaveBeenCalledOnce();
     expect(Buffer.from(response.body.pdf,"base64").subarray(0,5).toString()).toBe("%PDF-");
+  });
+
+  it("keeps partial tank reports final and excludes skipped questions from the PDF and email counts", () => {
+    const questions = storage.getQuestionsByTemplate(storage.getTemplates().find(t => t.type === "tank")!.id);
+    const payload = { ...fields, templateType: "tank", questions, completedAt: "2026-12-12T14:00:00Z",
+      answers: [{ questionId: questions[1].id, answer: "yes" }, { questionId: questions[3].id, answer: "", comments: "Saved only" }] };
+    const report = checklistReport(payload);
+    expect(report.draft).toBe(false);
+    expect(report.included.map(q => q.number)).toEqual([2]);
+    expect(report.findings).toEqual([]);
+    expect(report.omitted).toHaveLength(questions.length - 1);
+    const email = reportEmail({ ...payload, draft: false });
+    expect(email.subject).toContain("Completed");
+    expect(email.filename).not.toContain("_DRAFT");
+    expect(email.html).toContain("1 of 32 answered");
+    expect(checklistReport({ ...payload, draft: true }).draft).toBe(true);
+    expect(checklistReport({ ...payload, answers: [], draft: false }).draft).toBe(true);
   });
 
   it("replays offline saves per account, retains closeouts on identical retries, and exports without status changes", async () => {
@@ -119,7 +136,8 @@ describe("Shared finding rules and reporting", () => {
     expect(storage.getInspection(id)?.status).toBe("completed");
     answers.push({questionId: questions[1].id, answer:"", comments:"Photo notes", photos:[]});
     await save().expect(200);
-    await finish().expect(400);
     expect(storage.getInspection(id)?.status).toBe("in_progress");
+    await finish().expect(200);
+    expect(storage.getAnswersByInspection(id).find(a => a.questionId === questions[1].id)?.comments).toBe("Photo notes");
   });
 });

@@ -180,7 +180,7 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
       </p>}
       {!readOnly && <p className="text-sm text-muted-foreground">{quarterly
         ? "Use N/A or skip inapplicable questions. Complete required fields and describe each deficiency and corrective action. Leave closeout dates blank for open work."
-        : "Fields marked * and all checklist responses are needed to complete this record."}</p>}
+        : "Complete the fields marked *."}</p>}
       {quarterly && <section className="space-y-3 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <strong>{answered} of {record.checks.length} answered</strong>
@@ -228,11 +228,13 @@ export default function OperationalRecordPage({ templateId, inspectionId, kind, 
       {kind === "transfer_checklist" && <>
         {section(0)}
         <Card><CardContent className="p-4"><ChecklistHeading number={2}>Transfer procedure checks</ChecklistHeading>
+          {!readOnly && <p className="text-sm text-muted-foreground">Answer at least one check. Leave a check blank to skip it or select N/A if it does not apply.</p>}
           <div className="divide-y divide-border">{transferChecks.map((question, index) => <fieldset key={question} className="py-4">
             <legend className="text-sm font-medium pt-3">{index + 1}. {question}</legend>
             <div className="flex flex-wrap gap-2 my-3">{(["yes", "no", "n/a"] as const).map(answer => <Button key={answer} type="button" variant="outline"
               disabled={disabled} aria-pressed={record.checks[index].answer === answer} className={"min-h-12 flex-1 " + (record.checks[index].answer === answer ? checklistAnswerClass(answer, true) : "")}
               onClick={() => setRecord(previous => ({ ...previous, checks: previous.checks.map((check, i) => i === index ? { ...check, answer: check.answer === answer ? "" : answer } : check) }))}>{answer.toUpperCase()}</Button>)}</div>
+            {status === "completed" && !record.checks[index].answer && <p className="text-sm text-muted-foreground">Skipped</p>}
             <label htmlFor={`check-${index}-comment`} className="text-xs font-medium">Comments / correction</label>
             <Textarea id={`check-${index}-comment`} value={record.checks[index].comments} disabled={disabled} maxLength={2000} rows={2} className="mt-1"
               onChange={event => setRecord(previous => ({ ...previous, checks: previous.checks.map((check, i) => i === index ? { ...check, comments: event.target.value } : check) }))} />

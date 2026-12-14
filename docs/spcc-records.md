@@ -3,7 +3,7 @@
 Select **New inspection** to open an assigned SPCC form.
 
 - Tank Level and Fluid Transfer Log: repeatable entries, including receiving-container identification and signed gallons added/removed. The supplied ullage guidance is shown without calculating a safe fill limit.
-- Transfer Procedure Checklist: all 14 supplied checks, YES/NO/N/A, comments/corrections, tank, representative, supplier, and typed inspector signature/date.
+- On the **Transfer Procedure Checklist**, answer at least one of the 14 checks with YES, NO or N/A. Leave other checks blank to skip them. Completed PDFs label these checks SKIPPED and keep any comments. Tank, representative, signature and date remain required.
 - Controlled Drainage Record: completed by/position, discharge date and times, release location and estimated quantity with units, water/drain checks, repeatable contaminated-water disposition entries, observations, authorization, and drain closure verification.
 
 The new forms omit facility name, facility address, organization, and phone fields and all prefilled facility information from the reference documents. Existing inspection records and their facility fields are unchanged.

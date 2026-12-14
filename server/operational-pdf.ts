@@ -65,7 +65,8 @@ export async function generateOperationalPDF(data: {
   if (record.kind === "transfer_checklist") {
     section(0);
     report.rows("Transfer procedure checks", ++number, transferChecks.map((question, index) => ({
-      number: index + 1, text: question + (record.checks[index].comments ? `\nComments / correction: ${record.checks[index].comments}` : ""), answer: record.checks[index].answer,
+      number: index + 1, text: question + (record.checks[index].comments ? `\nComments / correction: ${record.checks[index].comments}` : ""),
+      answer: record.checks[index].answer || (data.status === "completed" ? "skipped" : ""),
     })), true);
     section(1);
   }

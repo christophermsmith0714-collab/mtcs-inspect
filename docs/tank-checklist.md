@@ -6,7 +6,7 @@ Select it under **New inspection**. Admins can edit questions under **Checklists
 
 The PDF uses the MTCS blue (#548DD4), numbered section bands and a RESULT column with labeled YES/NO badges. The summary counts answered items, findings, open actions, omissions and photos. Each finding has an amber result and a text marker for grayscale printing. The default checklist with all YES answers occupies two pages. Findings and photos can add pages.
 
-Use **Review report** to check findings and omissions. Only questions answered YES or NO appear in the PDF. Notes and photos associated with unanswered items stay in the draft. Completion requires a YES or NO for every tank question. Select **Complete inspection** to finish. Downloading or emailing a PDF preserves the inspection status. Drafts are marked in the PDF, filename, email subject and body.
+Leave questions blank to skip them. Once you have answered at least one question YES or NO, select **Review report** and **Complete inspection**. Only answered questions appear in the PDF. Notes and photos on skipped questions stay in the saved inspection. Downloading or emailing a PDF preserves the inspection status. Drafts are marked in the PDF, filename, email subject and body.
 
 ## Finding rules
 

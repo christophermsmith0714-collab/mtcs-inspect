@@ -174,8 +174,8 @@ export function recordCompletionErrors(record: OperationalRecord): string[] {
   record.rows.forEach((row, index) => {
     for (const field of columns) if (field.required && !row[field.key]?.trim()) errors.push(`Entry ${index + 1}: ${field.label}`);
   });
-  if (record.kind === "transfer_checklist") {
-    record.checks.forEach((check, index) => { if (!check.answer) errors.push(`Check ${index + 1}`); });
+  if (record.kind === "transfer_checklist" && !record.checks.some(check => check.answer)) {
+    errors.push("At least one transfer check (Yes, No or N/A)");
   }
   if (record.kind === "american_concrete_quarterly") {
     record.checks.forEach((check, index) => {

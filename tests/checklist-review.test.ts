@@ -21,11 +21,15 @@ describe("inspection review", () => {
     expect(result.sections.map(s => s.answered)).toEqual([2, 1]);
     expect(result.canComplete).toBe(true);
   });
-  it("only permits intentional omissions on non-tank checklists with at least one response", () => {
-    const one = [{ ...blankAnswer(531), answer: "no" as const }];
-    expect(summarizeChecklist(questions, [], "stormwater").canComplete).toBe(false);
-    expect(summarizeChecklist(questions, one, "stormwater").canComplete).toBe(true);
-    expect(summarizeChecklist(questions, one, "tank").canComplete).toBe(false);
+  it.each(["spcc", "stormwater", "custom", "tank"])("allows skipped questions and entire sections on %s", type => {
+    const skipped = [blankAnswer(74), { ...blankAnswer(999), answer: "yes" as const }];
+    expect(summarizeChecklist(questions, skipped, type).canComplete).toBe(false);
+    expect(summarizeChecklist(questions, [{ ...blankAnswer(531), answer: "n/a" }], type).canComplete).toBe(false);
+    const review = summarizeChecklist(questions, [...skipped, { ...blankAnswer(531), answer: "no" }], type);
+    expect(review.canComplete).toBe(true);
+    expect(review.answered).toBe(1);
+    expect(review.missing.map(item => item.number)).toEqual([2, 3]);
+    expect(review.findings.map(item => item.number)).toEqual([1]);
   });
   it("identifies the exact question with a note or photo excluded from the PDF", () => {
     const result = summarizeChecklist(questions, [
@@ -34,6 +38,6 @@ describe("inspection review", () => {
       { ...blankAnswer(24), answer: "n/a", photos: ["image"] },
     ], "stormwater");
     expect(result.omittedEvidence.map(item => item.number)).toEqual([2, 3]);
-    expect(result.canComplete).toBe(false);
+    expect(result.canComplete).toBe(true);
   });
 });

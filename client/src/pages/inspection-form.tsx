@@ -181,7 +181,6 @@ function ReviewChecklist({ summary, template, record, jump, complete, busy }: {
   complete: () => void;
   busy: boolean;
 }) {
-  const [acknowledged, setAcknowledged] = useState(false);
   const done = record.status === "completed";
   const first = summary.missing[0];
   const linkToItem = ({ question, response, number, ...rest }: ChecklistItem) =>
@@ -202,29 +201,26 @@ function ReviewChecklist({ summary, template, record, jump, complete, busy }: {
       <h2 className="text-base font-semibold">Findings to review</h2>
       <div className={panel + " divide-y divide-border"}>{summary.findings.map(linkToItem)}</div>
     </div>}
-    {!!summary.omittedEvidence.length && <div role="alert" className="space-y-2">
-      <h2 className="text-base font-semibold">Notes or photos without a Yes or No response</h2>
-      <p className="text-sm text-muted-foreground">Review each item before completing the inspection. Select an answer or move the information to an included item.</p>
+    {!!summary.omittedEvidence.length && <div className="space-y-2">
+      <h2 className="text-base font-semibold">Notes and photos on skipped questions</h2>
+      <p className="text-sm text-muted-foreground">These stay in the saved inspection. To include them in the PDF, select Yes or No for that question.</p>
       <div className={panel + " divide-y divide-border"}>{summary.omittedEvidence.map(linkToItem)}</div>
     </div>}
     {first && <div className={panel + " space-y-2 p-4"}>
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h2 className="font-semibold">{summary.missing.length} {template.type === "tank" ? "not checked" : "unanswered"}</h2>
-        <button className={link} onClick={() => jump(first)}>Go to first unanswered <ArrowRight size={16}/></button>
+        <h2 className="font-semibold">{summary.missing.length} {summary.missing.length === 1 ? "question" : "questions"} skipped</h2>
+        <button className={link} onClick={() => jump(first)}>Review skipped <ArrowRight size={16}/></button>
       </div>
-      <p className="text-sm text-muted-foreground">{template.type === "tank" ? "Every tank item needs a Yes or No response for completion." :
-        !summary.answered ? "Answer at least one item to complete this inspection." : "Only items with a Yes or No response appear in the report."}</p>
-      {summary.canComplete && !done && <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-        <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)}/>
-        I reviewed the unanswered items and want to omit them from the final report.
-      </label>}
+      <p className="text-sm text-muted-foreground">{summary.answered
+        ? "Only questions answered Yes or No appear in the PDF."
+        : "Answer at least one question to complete this inspection."}</p>
     </div>}
     {!!record.generalComments && <div className={panel + " space-y-1 p-4"}><h2 className="font-semibold">General comments</h2>
       <p className="whitespace-pre-wrap text-sm">{record.generalComments}</p>
     </div>}
     <div className="flex flex-wrap items-start justify-between gap-3">
       <ReportActions record={record} template={template} summary={summary} disabled={busy}/>
-      {!done && <Button className="min-h-11 rounded-lg" data-testid="button-complete" disabled={busy || !summary.canComplete || (!!first && !acknowledged)} onClick={complete}>
+      {!done && <Button className="min-h-11 rounded-lg" data-testid="button-complete" disabled={busy || !summary.canComplete} onClick={complete}>
         {busy ? <Loader2 className="animate-spin"/> : <Check/>} Complete inspection
       </Button>}
     </div>
@@ -346,6 +342,7 @@ function ChecklistEditor({ initial, template, questions }: {
         {!review && editDetails}
       </div>
       <ChecklistProgress summary={summary}/>
+      {!review && <p className="text-sm text-muted-foreground">Leave a question blank to skip it. Tap a selected answer again to clear it.</p>}
     </div>
     <Dialog open={details} onOpenChange={setDetails}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto rounded-xl bg-card">

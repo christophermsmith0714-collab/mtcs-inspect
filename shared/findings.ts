@@ -18,6 +18,11 @@ export function findingRule(question?: FindingQuestion | null, templateType?: st
   return source && (!templateType || source === templateType) ? "yes" : "no";
 }
 
+// A skipped item never counts as a response or a finding.
+export function isChecklistAnswer(answer?: string | null) {
+  return answer === "yes" || answer === "no";
+}
+
 export function isFinding(question?: FindingQuestion | null, answer?: string | null, templateType?: string) {
-  return (answer === "yes" || answer === "no") && answer === findingRule(question, templateType);
+  return isChecklistAnswer(answer) && answer === findingRule(question, templateType);
 }

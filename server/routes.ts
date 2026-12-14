@@ -5,9 +5,8 @@ import express from "express";
 import { Resend } from "resend";
 import { z } from "zod/v4";
 import { db, storage } from "./storage";
-import { findingAnswers } from "@shared/findings";
+import { findingAnswers, isChecklistAnswer } from "@shared/findings";
 import { insertInspectionSchema, type InspectionAnswer } from "@shared/schema";
-import { tankChecklistComplete } from "@shared/tank";
 import { isRecordType, recordFacilityName, operationalRecordSchema, recordCompletionErrors } from "@shared/operational-records";
 import { generateOperationalPDF } from "./operational-pdf";
 import { requireAuth, requireAdmin } from "./middleware";
@@ -495,14 +494,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (updates.status === "completed") {
       const questions = storage.getQuestionsByTemplate(inspection.templateId);
       const answers = storage.getAnswersByInspection(id);
-      if (recordType === "tank" && !tankChecklistComplete(questions, answers)) {
-        return res.status(400).json({ error: "Choose YES or NO for every item to complete the tank checklist" });
-      }
       const ids = new Set(questions.map(q => q.id));
-      const answered = (a: InspectionAnswer) => ids.has(a.questionId) && (a.answer === "yes" || a.answer === "no");
-      if (!answers.some(answered)) return res.status(400).json({ error: "Answer at least one item before completing the inspection" });
-      if (answers.some(a => ids.has(a.questionId) && !answered(a) && (a.comments?.trim() || presentAnswer(a).photos.length))) {
-        return res.status(400).json({ error: "Review the notes or photos on unanswered items before completing" });
+      if (!answers.some(a => ids.has(a.questionId) && isChecklistAnswer(a.answer))) {
+        return res.status(400).json({ error: "Answer at least one item before completing the inspection" });
       }
       updates.completedAt = inspection.completedAt || updates.completedAt || new Date().toISOString();
     } else if (updates.status === "in_progress") {

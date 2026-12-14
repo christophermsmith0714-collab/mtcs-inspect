@@ -1,5 +1,4 @@
-import { isFinding } from "@shared/findings";
-import { tankChecklistComplete } from "@shared/tank";
+import { isChecklistAnswer, isFinding } from "@shared/findings";
 import type { Answer, Question } from "./data";
 
 export const blankAnswer = (questionId: number): Answer => ({ questionId, answer: "", comments: "", photos: [] });
@@ -15,7 +14,7 @@ export function summarizeChecklist(questions: Question[], answers: Answer[], typ
     };
     return {
       question, response, number: index + 1,
-      included: response.answer === "yes" || response.answer === "no",
+      included: isChecklistAnswer(response.answer),
       finding: isFinding(question, response.answer, type),
     };
   });
@@ -27,8 +26,7 @@ export function summarizeChecklist(questions: Question[], answers: Answer[], typ
     return { name, rows, answered: rows.filter(item => item.included).length };
   });
   const answered = items.length - missing.length;
-  const canComplete = answered > 0 && omittedEvidence.length === 0 &&
-    (type !== "tank" || tankChecklistComplete(questions, answers));
+  const canComplete = answered > 0;
   return { items, answered, sections, missing, findings, omittedEvidence, canComplete };
 }
 
